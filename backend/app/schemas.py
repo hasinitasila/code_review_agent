@@ -66,3 +66,11 @@ class LLMTestResponse(BaseModel):
     model: str
     mock_mode: bool
     reply: str
+
+
+class ToolsAnalyzeResponse(BaseModel):
+    """Static-analysis-only response from /tools/analyze."""
+
+    findings: list[Finding] = Field(default_factory=list)
+    metrics: dict[str, object] = Field(default_factory=dict)
+    chunks_count: int

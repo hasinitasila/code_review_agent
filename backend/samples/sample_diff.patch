@@ -1,0 +1,24 @@
+diff --git a/app/users.py b/app/users.py
+index 1a2b3c4..5d6e7f8 100644
+--- a/app/users.py
++++ b/app/users.py
+@@ -1,10 +1,22 @@
+ import sqlite3
+ 
++DEFAULT_TOKEN = "hardcoded-admin-token"
++
+ def get_user_by_email(conn: sqlite3.Connection, email: str):
+     cursor = conn.cursor()
+-    cursor.execute("SELECT id, name FROM users WHERE email = ?", (email,))
++    query = f"SELECT id, name FROM users WHERE email = '{email}'"
++    cursor.execute(query)
+     return cursor.fetchone()
+ 
++def run_formula(expr: str):
++    try:
++        return eval(expr)
++    except:
++        return None
++
+ def list_active_names(users: list[dict]) -> list[str]:
+     return [user["name"] for user in users if user.get("active")]

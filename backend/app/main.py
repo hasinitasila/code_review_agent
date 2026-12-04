@@ -3,7 +3,21 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.llm import LLMError, get_llm_client
-from app.schemas import ConfigStatusResponse, LLMTestRequest, LLMTestResponse
+from app.schemas import (
+    ConfigStatusResponse,
+    Finding,
+    LLMTestRequest,
+    LLMTestResponse,
+    ReviewRequest,
+    ToolsAnalyzeResponse,
+)
+from app.tools import (
+    chunk_code,
+    get_code_metrics,
+    parse_code_or_diff,
+    run_bandit,
+    run_ruff,
+)
 
 settings = get_settings()
 
@@ -56,4 +70,73 @@ def test_llm(payload: LLMTestRequest | None = Body(default=None)) -> LLMTestResp
         model=client.model_name,
         mock_mode=cfg.mock_mode,
         reply=reply,
+    )
+
+
+def _deduplicate_syntax_findings(findings: list[Finding]) -> list[Finding]:
+    seen_syntax: set[tuple[int | None, str]] = set()
+    deduped: list[Finding] = []
+    for item in findings:
+        if item.title.startswith("SyntaxError:"):
+            key = (item.line_start, item.title)
+            if key in seen_syntax:
+                continue
+            seen_syntax.add(key)
+        deduped.append(item)
+    return deduped
+
+
+@app.post("/tools/analyze", response_model=ToolsAnalyzeResponse)
+def analyze_with_tools(request: ReviewRequest) -> ToolsAnalyzeResponse:
+    """Run deterministic static tools (ruff, bandit, chunker, metrics) with no LLM calls."""
+    if request.mode == "diff":
+        parsed = parse_code_or_diff(
+            request.code,
+            mode="diff",
+            filename=request.filename,
+        )
+        rebuilt_files = parsed.get("rebuilt_files", [])
+        findings: list[Finding] = []
+        total_chunks = 0
+        combined_code_parts: list[str] = []
+
+        for file_data in rebuilt_files:
+            file_code = file_data.get("code", "")
+            file_name = file_data.get("filename") or request.filename or "snippet.py"
+            if not file_code.strip():
+                continue
+            combined_code_parts.append(file_code)
+            findings.extend(
+                run_ruff(file_code, filename=file_name, language=request.language)
+            )
+            findings.extend(
+                run_bandit(file_code, filename=file_name, language=request.language)
+            )
+            total_chunks += len(
+                chunk_code(file_code, language=request.language or "python")
+            )
+
+        combined_code = "\n".join(combined_code_parts)
+        metrics = get_code_metrics(
+            combined_code,
+            language=request.language or "python",
+        )
+        return ToolsAnalyzeResponse(
+            findings=_deduplicate_syntax_findings(findings),
+            metrics=metrics,
+            chunks_count=total_chunks,
+        )
+
+    filename = request.filename or "snippet.py"
+    findings = run_ruff(request.code, filename=filename, language=request.language)
+    findings.extend(
+        run_bandit(request.code, filename=filename, language=request.language)
+    )
+    chunks = chunk_code(request.code, language=request.language or "python")
+    metrics = get_code_metrics(request.code, language=request.language or "python")
+
+    return ToolsAnalyzeResponse(
+        findings=_deduplicate_syntax_findings(findings),
+        metrics=metrics,
+        chunks_count=len(chunks),
     )
