@@ -1,10 +1,10 @@
 import time
 from typing import Iterator
 
-from app.agent.events import AgentEvent, make_event
+from app.agent.events import AgentEvent, make_event, truncate_thinking
 from app.agent.prompts import SpecialistTurn, build_specialist_prompts
 from app.agent.state import ReviewRunState
-from app.llm.base import LLMClient, LLMError
+from app.llm.base import LLMCancelledError, LLMClient, LLMError
 from app.schemas import Category, Finding
 from app.tools.registry import call_tool
 
@@ -47,18 +47,21 @@ def run_specialist(
         if state.review_timed_out():
             msg = f"Review timeout ({state.review_timeout_seconds}s) reached during {agent_name}."
             state.warnings.append(msg)
+            state.mark_agent_failed(category)
             yield make_event("warning", agent_name, msg)
             break
 
         if (time.monotonic() - agent_start) >= state.agent_timeout_seconds:
             msg = f"{agent_name} exceeded per-agent timeout ({state.agent_timeout_seconds}s)."
             state.warnings.append(msg)
+            state.mark_agent_failed(category)
             yield make_event("warning", agent_name, msg)
             break
 
         if state.budget_exhausted():
             msg = f"LLM call budget ({state.max_llm_calls}) reached; skipping remaining {agent_name} turns."
             state.warnings.append(msg)
+            state.mark_agent_failed(category)
             yield make_event("warning", agent_name, msg)
             break
 
@@ -90,13 +93,29 @@ def run_specialist(
                     f"CORRECTION REQUIRED: Previous output failed validation ({last_error}). "
                     'Return strictly valid JSON with action="final" or action="tool" (allowed tool: get_code_metrics).'
                 )
+            buffered_warnings: list[AgentEvent] = []
             try:
-                candidate = llm_client.generate_json(system, call_prompt, SpecialistTurn)
+                candidate = state.call_llm_json(
+                    agent=agent_name,
+                    llm_client=llm_client,
+                    system=system,
+                    prompt=call_prompt,
+                    schema=SpecialistTurn,
+                    buffered_events=buffered_warnings,
+                )
+                for w_evt in buffered_warnings:
+                    yield w_evt
                 state.llm_successes += 1
+            except LLMCancelledError:
+                return
             except LLMError as exc:
+                for w_evt in buffered_warnings:
+                    yield w_evt
                 last_error = exc.message
                 break
             except Exception as exc:
+                for w_evt in buffered_warnings:
+                    yield w_evt
                 last_error = str(exc)
                 if attempt == 0:
                     continue
@@ -115,6 +134,7 @@ def run_specialist(
             break
 
         if turn_result is None:
+            state.mark_agent_failed(category)
             warn_msg = (
                 f"{agent_name} failed ({last_error or 'budget exhausted'}); continuing with partial results."
             )
@@ -126,12 +146,16 @@ def run_specialist(
             yield make_event(
                 "thinking",
                 agent_name,
-                turn_result.thinking.strip().splitlines()[0][:240],
+                truncate_thinking(turn_result.thinking),
             )
 
         if turn_result.action == "tool" and turn_result.tool:
             tool_name = turn_result.tool.strip()
-            raw_args = turn_result.args.model_dump(exclude_none=True) if turn_result.args else {}
+            raw_args = (
+                turn_result.args.model_dump(exclude_none=True)
+                if turn_result.args
+                else {}
+            )
             tool_args = {
                 "code": raw_args.get("code") or "\n".join(c["text"] for c in chunks),
                 "language": raw_args.get("language") or language,

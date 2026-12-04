@@ -214,7 +214,8 @@ def build_verifier_prompts(
     system = (
         "You are the Review Verifier agent. You receive all candidate findings from static tools and specialists.\n"
         "Your tasks:\n"
-        "1. Merge duplicate findings pointing to the same root cause/line (keep the clearest explanation and fix).\n"
+        "1. Merge duplicate findings pointing to the same root cause/line (keep the clearest explanation and fix). "
+        'When merging findings across sources, combine their source tags (e.g. "ruff+llm", "bandit+llm", "ruff+bandit", or "ruff+bandit+llm").\n'
         "2. Drop clear false positives and list a brief reason in dropped_reasons.\n"
         "3. Adjust severity only when clearly misclassified.\n"
         "4. Write a concise 2 to 3 sentence overall summary.\n"

@@ -14,7 +14,7 @@ from app.agent.prompts import (
     VerifiedFindingItem,
     VerifierOutput,
 )
-from app.agent.verifier import merge_duplicate_findings
+from app.agent.dedup import merge_duplicate_findings
 from app.llm.base import LLMClient, LLMResponseError
 from app.schemas import Category, Finding, ReviewResult
 

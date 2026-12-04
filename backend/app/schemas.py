@@ -6,7 +6,15 @@ from app.agent.events import AgentEvent
 
 Category = Literal["bug", "security", "performance", "style"]
 Severity = Literal["critical", "high", "medium", "low", "info"]
-FindingSource = Literal["llm", "ruff", "bandit"]
+FindingSource = Literal[
+    "llm",
+    "ruff",
+    "bandit",
+    "ruff+bandit",
+    "ruff+llm",
+    "bandit+llm",
+    "ruff+bandit+llm",
+]
 ReviewMode = Literal["code", "diff"]
 
 
@@ -45,6 +53,8 @@ class ReviewResult(BaseModel):
     tools_called: list[str] = Field(default_factory=list)
     duration_ms: int = 0
     warnings: list[str] = Field(default_factory=list)
+    degraded: bool = False
+    failed_agents: list[str] = Field(default_factory=list)
 
 
 class ConfigStatusResponse(BaseModel):

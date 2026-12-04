@@ -2,79 +2,16 @@ from collections import Counter
 import time
 from typing import Iterator
 
+from app.agent.dedup import (
+    SEVERITY_ORDER,
+    merge_duplicate_findings,
+    merge_finding_sources,
+)
 from app.agent.events import AgentEvent, make_event
 from app.agent.prompts import VerifierOutput, build_verifier_prompts
 from app.agent.state import ReviewRunState
-from app.llm.base import LLMClient, LLMError
+from app.llm.base import LLMCancelledError, LLMClient, LLMError
 from app.schemas import Finding
-
-SEVERITY_ORDER: dict[str, int] = {
-    "critical": 0,
-    "high": 1,
-    "medium": 2,
-    "low": 3,
-    "info": 4,
-}
-
-
-def merge_duplicate_findings(findings: list[Finding]) -> tuple[list[Finding], int]:
-    """Deterministically merge findings sharing category and close line numbers."""
-    merged: list[Finding] = []
-    merged_count = 0
-
-    for item in findings:
-        matched_idx: int | None = None
-        for idx, existing in enumerate(merged):
-            if existing.category != item.category:
-                continue
-            same_source = existing.source == item.source
-            if existing.line_start is not None and item.line_start is not None:
-                close_lines = abs(existing.line_start - item.line_start) <= 1
-                if not close_lines:
-                    continue
-                if same_source and existing.title.lower() != item.title.lower():
-                    continue
-                matched_idx = idx
-                break
-            elif existing.title.lower() == item.title.lower():
-                matched_idx = idx
-                break
-
-        if matched_idx is None:
-            merged.append(item)
-            continue
-
-        merged_count += 1
-        existing = merged[matched_idx]
-        # Prefer higher severity and richer description/fixed_code
-        best_severity = (
-            item.severity
-            if SEVERITY_ORDER[item.severity] < SEVERITY_ORDER[existing.severity]
-            else existing.severity
-        )
-        better_desc = (
-            item.description
-            if len(item.description) > len(existing.description)
-            else existing.description
-        )
-        better_title = (
-            existing.title
-            if existing.source in ("ruff", "bandit")
-            else (item.title if len(item.title) > len(existing.title) else existing.title)
-        )
-        merged[matched_idx] = existing.model_copy(
-            update={
-                "severity": best_severity,
-                "title": better_title,
-                "description": better_desc,
-                "suggestion": item.suggestion
-                if len(item.suggestion) > len(existing.suggestion)
-                else existing.suggestion,
-                "fixed_code": existing.fixed_code or item.fixed_code,
-            }
-        )
-
-    return merged, merged_count
 
 
 def validate_and_finalize_findings(
@@ -172,6 +109,7 @@ def run_verifier(
         )
         warn_msg = f"Verifier LLM skipped ({reason}); applying deterministic deduplication."
         state.warnings.append(warn_msg)
+        state.mark_agent_failed("verifier")
         yield make_event("warning", "verifier", warn_msg)
         result_findings, merged_count = merge_duplicate_findings(candidate_findings)
         summary_text = (
@@ -187,8 +125,18 @@ def run_verifier(
             metrics=metrics,
             candidate_findings=[item.model_dump() for item in candidate_findings],
         )
+        buffered_warnings: list[AgentEvent] = []
         try:
-            verdict = llm_client.generate_json(system, prompt, VerifierOutput)
+            verdict = state.call_llm_json(
+                agent="verifier",
+                llm_client=llm_client,
+                system=system,
+                prompt=prompt,
+                schema=VerifierOutput,
+                buffered_events=buffered_warnings,
+            )
+            for w_evt in buffered_warnings:
+                yield w_evt
             state.llm_successes += 1
             raw_verified = [
                 Finding(
@@ -205,13 +153,17 @@ def run_verifier(
                 )
                 for idx, item in enumerate(verdict.findings, start=1)
             ]
-            # Run deterministic merge as a safety net in case LLM left duplicates
             result_findings, extra_merged = merge_duplicate_findings(raw_verified)
             merged_count = max(verdict.merged_count, 0) + extra_merged
             dropped_count = max(verdict.dropped_count, 0)
             dropped_reasons = verdict.dropped_reasons
             summary_text = verdict.summary.strip()
+        except LLMCancelledError:
+            return
         except (LLMError, Exception) as exc:
+            for w_evt in buffered_warnings:
+                yield w_evt
+            state.mark_agent_failed("verifier")
             warn_msg = (
                 f"Verifier LLM failed ({exc}); falling back to deterministic deduplication."
             )

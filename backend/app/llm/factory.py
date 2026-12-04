@@ -13,4 +13,7 @@ def get_llm_client(settings: Settings | None = None) -> LLMClient:
         api_key=cfg.gemini_api_key,
         model=cfg.gemini_model,
         timeout_seconds=cfg.llm_timeout_seconds,
+        max_retries=cfg.llm_max_retries,
+        retry_base_seconds=cfg.llm_retry_base_seconds,
+        fallback_model=cfg.gemini_fallback_model,
     )

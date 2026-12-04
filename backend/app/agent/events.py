@@ -32,6 +32,20 @@ class AgentEvent(BaseModel):
     duration_ms: Optional[int] = None
 
 
+def truncate_thinking(text: str, max_len: int = 220) -> str:
+    """Truncate a reasoning summary on a word boundary and append '...' if shortened."""
+    stripped = text.strip()
+    if not stripped:
+        return ""
+    first_line = " ".join(stripped.splitlines()[0].split())
+    if len(first_line) <= max_len:
+        return first_line
+    cut = first_line[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    if not cut:
+        cut = first_line[:max_len]
+    return f"{cut}..."
+
+
 def make_event(
     event_type: EventType,
     agent: str,

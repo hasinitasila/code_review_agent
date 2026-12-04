@@ -30,7 +30,8 @@ def _fast_settings(**overrides) -> Settings:
         "max_llm_calls_per_review": 10,
         "max_chunks_reviewed": 6,
         "agent_timeout_seconds": 30,
-        "review_timeout_seconds": 90,
+        "review_timeout_seconds": 120,
+        "llm_max_retries": 0,
     }
     defaults.update(overrides)
     return Settings(**defaults)
@@ -185,6 +186,8 @@ def test_specialist_failure_does_not_crash_review() -> None:
     assert any(evt.type == "done" for evt in trace)
     assert len(result.findings) >= 4
     assert len(result.warnings) >= 1
+    assert result.degraded is True
+    assert result.failed_agents == ["security"]
 
 
 class _RecordingPromptLLM(LLMClient):
@@ -273,7 +276,9 @@ def test_total_llm_failure_falls_back_to_static_findings() -> None:
     )
 
     assert len(result.findings) >= 5
-    assert all(f.source in ("ruff", "bandit") for f in result.findings)
+    assert all(f.source in ("ruff", "bandit", "ruff+bandit") for f in result.findings)
+    assert result.degraded is True
+    assert "planner" in result.failed_agents
     assert "unavailable" in result.summary.lower()
     assert any(evt.type == "warning" and "unavailable" in evt.message.lower() for evt in trace)
 

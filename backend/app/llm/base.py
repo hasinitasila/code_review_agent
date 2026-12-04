@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import TypeVar
+from typing import Optional, TypeVar
 
 from pydantic import BaseModel
 
@@ -9,10 +9,16 @@ T = TypeVar("T", bound=BaseModel)
 class LLMError(Exception):
     """Base exception for LLM client failures with a safe, user-facing message."""
 
-    def __init__(self, message: str, status_code: int = 502) -> None:
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 502,
+        retry_after_seconds: Optional[float] = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.retry_after_seconds = retry_after_seconds
 
 
 class LLMConfigurationError(LLMError):
@@ -25,8 +31,16 @@ class LLMConfigurationError(LLMError):
 class LLMRateLimitError(LLMError):
     """Raised when the LLM provider rejects a request due to rate or quota limits."""
 
-    def __init__(self, message: str) -> None:
-        super().__init__(message, status_code=429)
+    def __init__(
+        self,
+        message: str,
+        retry_after_seconds: Optional[float] = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=429,
+            retry_after_seconds=retry_after_seconds,
+        )
 
 
 class LLMTimeoutError(LLMError):
@@ -43,11 +57,30 @@ class LLMResponseError(LLMError):
         super().__init__(message, status_code=502)
 
 
+class LLMCancelledError(LLMError):
+    """Raised when an in-flight or retrying LLM call is aborted due to client disconnect."""
+
+    def __init__(self, message: str = "Review cancelled by client disconnect.") -> None:
+        super().__init__(message, status_code=499)
+
+
+def is_transient_error(exc: Exception) -> bool:
+    """Return True only for transient HTTP 503/500/429 and timeout errors."""
+    if isinstance(exc, (LLMTimeoutError, LLMRateLimitError)):
+        return True
+    if isinstance(exc, (LLMConfigurationError, LLMResponseError, LLMCancelledError)):
+        return False
+    if isinstance(exc, LLMError):
+        return exc.status_code in (429, 500, 503, 504)
+    return False
+
+
 class LLMClient(ABC):
     """Abstract base interface for text and structured JSON generation."""
 
     provider_name: str
     model_name: str
+    handles_retries: bool = False
 
     @abstractmethod
     def generate_text(self, system: str, prompt: str) -> str:

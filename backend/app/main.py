@@ -221,7 +221,12 @@ async def review_code_stream(
 
     def _worker() -> None:
         try:
-            for event in run_review(request, settings=cfg, cancel_event=cancel_event):
+            for event in run_review(
+                request,
+                settings=cfg,
+                cancel_event=cancel_event,
+                live_event_sink=lambda evt: _safe_enqueue(("event", evt)),
+            ):
                 if cancel_event.is_set():
                     break
                 _safe_enqueue(("event", event))

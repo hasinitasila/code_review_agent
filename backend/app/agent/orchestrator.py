@@ -1,8 +1,8 @@
 import threading
 import time
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, Optional
 
-from app.agent.events import AgentEvent, make_event
+from app.agent.events import AgentEvent, make_event, truncate_thinking
 from app.agent.prompts import PlanReason, ReviewPlan, build_planner_prompts
 from app.agent.specialists import run_specialist
 from app.agent.state import ReviewRunState
@@ -12,7 +12,7 @@ from app.agent.verifier import (
     validate_and_finalize_findings,
 )
 from app.config import Settings, get_settings
-from app.llm.base import LLMClient, LLMError
+from app.llm.base import LLMCancelledError, LLMClient, LLMError
 from app.llm.factory import get_llm_client
 from app.schemas import Category, Finding, ReviewRequest, ReviewResult
 from app.tools.diff_parser import rebuild_changed_code_with_context
@@ -57,11 +57,45 @@ def _fallback_plan(chunks: list[dict[str, Any]], reason: str) -> ReviewPlan:
     )
 
 
+def _format_english_list(items: list[str]) -> str:
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _build_degraded_summary(
+    failed_agents: list[str],
+    base_summary: str,
+    llm_unavailable: bool,
+) -> str:
+    specialist_set = set(ALL_CATEGORIES)
+    if all(agent in specialist_set for agent in failed_agents):
+        noun = "agent" if len(failed_agents) == 1 else "agents"
+        who = f"{_format_english_list(failed_agents)} {noun}"
+    else:
+        who = _format_english_list(failed_agents)
+
+    notice = (
+        f"Partial review: {who} did not complete. "
+        "Static analysis findings are still included."
+    )
+    if llm_unavailable:
+        return f"{notice} (LLM review was unavailable.)"
+    if base_summary:
+        return f"{notice} {base_summary}"
+    return notice
+
+
 def run_review(
     request: ReviewRequest,
     llm_client: LLMClient | None = None,
     settings: Settings | None = None,
     cancel_event: threading.Event | None = None,
+    live_event_sink: Optional[Callable[[AgentEvent], None]] = None,
 ) -> Iterator[AgentEvent]:
     """Execute the full agentic code review pipeline and yield AgentEvent steps."""
     cfg = settings or get_settings()
@@ -71,7 +105,10 @@ def run_review(
         max_llm_calls=cfg.max_llm_calls_per_review,
         agent_timeout_seconds=cfg.agent_timeout_seconds,
         review_timeout_seconds=cfg.review_timeout_seconds,
+        llm_max_retries=cfg.llm_max_retries,
+        llm_retry_base_seconds=cfg.llm_retry_base_seconds,
         cancel_event=cancel_event,
+        live_event_sink=live_event_sink,
     )
 
     yield make_event(
@@ -180,7 +217,6 @@ def run_review(
     bandit_findings = [
         Finding.model_validate(item) for item in (bandit_res.get("result") or [])
     ]
-    # Avoid duplicate SyntaxError findings from ruff + bandit
     seen_syntax = {
         (f.line_start, f.title) for f in static_findings if f.title.startswith("SyntaxError:")
     }
@@ -196,6 +232,7 @@ def run_review(
     if state.budget_exhausted() or state.review_timed_out():
         reason = "Budget or timeout reached before planning; running fallback specialists."
         state.warnings.append(reason)
+        state.mark_agent_failed("planner")
         yield make_event("warning", "planner", reason)
         plan = _fallback_plan(chunks, reason)
     else:
@@ -209,12 +246,27 @@ def run_review(
         )
         state.llm_calls_used += 1
         state.llm_attempts += 1
+        buffered_warnings: list[AgentEvent] = []
         try:
-            plan = client.generate_json(plan_system, plan_prompt, ReviewPlan)
+            plan = state.call_llm_json(
+                agent="planner",
+                llm_client=client,
+                system=plan_system,
+                prompt=plan_prompt,
+                schema=ReviewPlan,
+                buffered_events=buffered_warnings,
+            )
+            for w_evt in buffered_warnings:
+                yield w_evt
             state.llm_successes += 1
             if not plan.specialists:
                 raise ValueError("Planner returned an empty specialist list.")
+        except LLMCancelledError:
+            return
         except (LLMError, Exception) as exc:
+            for w_evt in buffered_warnings:
+                yield w_evt
+            state.mark_agent_failed("planner")
             warn_msg = f"Planner failed ({exc}); falling back to all four specialists."
             state.warnings.append(warn_msg)
             yield make_event("warning", "planner", warn_msg)
@@ -227,7 +279,6 @@ def run_review(
         valid_chunk_indices = list(range(len(chunks)))
     selected_chunks = [chunks[idx] for idx in valid_chunk_indices]
 
-    # Deduplicate specialist order cleanly
     selected_specialists: list[Category] = []
     for cat in plan.specialists:
         if cat not in selected_specialists:
@@ -236,7 +287,7 @@ def run_review(
     yield make_event(
         "thinking",
         "planner",
-        plan.reasoning.strip().splitlines()[0][:240],
+        truncate_thinking(plan.reasoning),
     )
     yield make_event(
         "plan",
@@ -252,7 +303,7 @@ def run_review(
 
     # Stage d) Specialists
     llm_findings: list[Finding] = []
-    for category in selected_specialists:
+    for idx, category in enumerate(selected_specialists):
         if state.is_cancelled():
             return
         if state.budget_exhausted():
@@ -260,11 +311,15 @@ def run_review(
                 f"LLM call budget ({state.max_llm_calls}) reached; stopping specialist execution early."
             )
             state.warnings.append(warn_msg)
+            for skipped_cat in selected_specialists[idx:]:
+                state.mark_agent_failed(skipped_cat)
             yield make_event("warning", "orchestrator", warn_msg)
             break
         if state.review_timed_out():
             warn_msg = f"Total review timeout ({state.review_timeout_seconds}s) reached; moving to verification."
             state.warnings.append(warn_msg)
+            for skipped_cat in selected_specialists[idx:]:
+                state.mark_agent_failed(skipped_cat)
             yield make_event("warning", "orchestrator", warn_msg)
             break
 
@@ -318,9 +373,13 @@ def run_review(
         yield make_event("warning", "validator", warn_msg)
 
     counts_by_severity, counts_by_category = compute_counts(final_findings)
-    summary = summary_holder[0] if summary_holder else "Review completed."
-    if llm_unavailable and "unavailable" not in summary.lower():
-        summary = f"{summary} (Note: LLM review was unavailable; static-analysis findings only.)"
+    base_summary = summary_holder[0] if summary_holder else "Review completed."
+    degraded = len(state.failed_agents) > 0
+    summary = (
+        _build_degraded_summary(state.failed_agents, base_summary, llm_unavailable)
+        if degraded
+        else base_summary
+    )
 
     total_duration_ms = int((time.monotonic() - state.start_time) * 1000)
     result = ReviewResult(
@@ -332,6 +391,8 @@ def run_review(
         tools_called=state.tools_called,
         duration_ms=total_duration_ms,
         warnings=state.warnings,
+        degraded=degraded,
+        failed_agents=state.failed_agents,
     )
 
     yield make_event(
