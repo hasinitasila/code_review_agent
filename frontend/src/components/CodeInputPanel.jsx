@@ -19,9 +19,14 @@ export function CodeInputPanel({
   samplesError,
   sampleContentLoading,
   highlightedRange,
+  isRunning,
+  cooldownSeconds,
+  runError,
+  canRetry,
   onClear,
   onRunReviewClick,
-  runNotice,
+  onStopClick,
+  onRetryClick,
 }) {
   const textareaRef = useRef(null)
   const gutterRef = useRef(null)
@@ -35,7 +40,7 @@ export function CodeInputPanel({
   const charCount = code.length
   const isEmpty = !code.trim()
   const isOverLimit = charCount > maxCodeChars
-  const isReviewDisabled = isEmpty || isOverLimit
+  const isReviewDisabled = isEmpty || isOverLimit || cooldownSeconds > 0
 
   const selectedSample = useMemo(
     () => samples.find((s) => s.id === selectedSampleId) || null,
@@ -84,6 +89,7 @@ export function CodeInputPanel({
             type="button"
             className={`mode-btn ${mode === 'code' ? 'active' : ''}`}
             aria-pressed={mode === 'code'}
+            disabled={isRunning}
             onClick={() => onModeChange('code')}
           >
             Code
@@ -92,6 +98,7 @@ export function CodeInputPanel({
             type="button"
             className={`mode-btn ${mode === 'diff' ? 'active' : ''}`}
             aria-pressed={mode === 'diff'}
+            disabled={isRunning}
             onClick={() => onModeChange('diff')}
           >
             Diff
@@ -108,7 +115,7 @@ export function CodeInputPanel({
             id="sample-picker"
             className="select-input"
             value={selectedSampleId}
-            disabled={samplesLoading || sampleContentLoading}
+            disabled={isRunning || samplesLoading || sampleContentLoading}
             onChange={(e) => onSelectSample(e.target.value)}
           >
             <option value="">
@@ -141,6 +148,7 @@ export function CodeInputPanel({
             type="text"
             className="text-input"
             value={filename}
+            disabled={isRunning}
             placeholder="snippet.py"
             onChange={(e) => onFilenameChange(e.target.value)}
           />
@@ -153,6 +161,7 @@ export function CodeInputPanel({
             id="language-select"
             className="select-input"
             value={language}
+            disabled={isRunning}
             onChange={(e) => onLanguageChange(e.target.value)}
           >
             <option value="python">Python</option>
@@ -177,11 +186,7 @@ export function CodeInputPanel({
         </div>
 
         <div className="editor-frame">
-          <div
-            ref={gutterRef}
-            className="editor-gutter"
-            aria-hidden="true"
-          >
+          <div ref={gutterRef} className="editor-gutter" aria-hidden="true">
             {lines.map((_, idx) => {
               const lineNum = idx + 1
               const active = isLineHighlighted(lineNum)
@@ -218,6 +223,7 @@ export function CodeInputPanel({
               id="code-editor"
               className="code-textarea"
               value={code}
+              disabled={isRunning}
               onChange={(e) => onCodeChange(e.target.value)}
               onScroll={handleEditorScroll}
               spellCheck={false}
@@ -244,26 +250,50 @@ export function CodeInputPanel({
       </div>
 
       <div className="panel-actions">
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={isReviewDisabled}
-          onClick={onRunReviewClick}
-        >
-          Run review
-        </button>
+        {isRunning ? (
+          <button
+            type="button"
+            className="btn-danger"
+            onClick={onStopClick}
+          >
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={isReviewDisabled}
+            onClick={onRunReviewClick}
+          >
+            {cooldownSeconds > 0
+              ? `Wait (${cooldownSeconds}s)`
+              : 'Run review'}
+          </button>
+        )}
+
         <button
           type="button"
           className="btn-secondary"
+          disabled={isRunning}
           onClick={onClear}
         >
           Clear
         </button>
+
+        {canRetry && !isRunning && (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={onRetryClick}
+          >
+            Retry
+          </button>
+        )}
       </div>
 
-      {runNotice && (
-        <p className="info-note" role="status">
-          {runNotice}
+      {runError && (
+        <p className="inline-error run-feedback" role="alert">
+          {runError}
         </p>
       )}
     </section>

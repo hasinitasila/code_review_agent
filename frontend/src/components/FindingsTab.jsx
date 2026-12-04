@@ -45,7 +45,9 @@ function FindingCard({ finding, isSelected, onJumpToLines }) {
 
   return (
     <article
-      className={`finding-card ${isSelected ? 'finding-card-selected' : ''}`}
+      className={`finding-card ${isSelected ? 'finding-card-selected' : ''} ${
+        finding.unverified ? 'finding-card-unverified' : ''
+      }`}
     >
       <div className="finding-card-top">
         <div className="finding-pills">
@@ -59,6 +61,9 @@ function FindingCard({ finding, isSelected, onJumpToLines }) {
               {src}
             </span>
           ))}
+          {finding.unverified && (
+            <span className="tag tag-unverified">unverified</span>
+          )}
         </div>
 
         <button
@@ -121,16 +126,13 @@ function FindingCard({ finding, isSelected, onJumpToLines }) {
   )
 }
 
-export function FindingsTab({
-  state,
-  highlightedRange,
-  onJumpToLines,
-}) {
+export function FindingsTab({ state, highlightedRange, onJumpToLines }) {
   const [selectedSeverities, setSelectedSeverities] = useState([])
   const [selectedCategories, setSelectedCategories] = useState([])
   const [searchText, setSearchText] = useState('')
 
   const result = state.result
+  const showingUnverified = !result && state.liveFindings.length > 0
   const findings = useMemo(
     () => result?.findings || state.liveFindings || [],
     [result, state.liveFindings],
@@ -174,8 +176,8 @@ export function FindingsTab({
       <div className="empty-state">
         <p className="empty-title">No findings yet</p>
         <p className="empty-subtitle">
-          Load a recorded demo from the toolbar above to inspect categorized
-          findings, source tags, and suggested fixes.
+          Click <strong>Run review</strong> or load a recorded demo to inspect
+          categorized findings, source tags, and suggested fixes.
         </p>
       </div>
     )
@@ -208,6 +210,7 @@ export function FindingsTab({
 
   const sevCounts = result?.counts_by_severity || {}
   const catCounts = result?.counts_by_category || {}
+  const verifyMeta = state.verifyMeta
 
   return (
     <div className="findings-container">
@@ -225,6 +228,16 @@ export function FindingsTab({
             </strong>
             . Static analysis findings are still included.
           </p>
+        </div>
+      )}
+
+      {showingUnverified && (
+        <div className="banner banner-neutral" role="status">
+          {state.status === 'cancelled'
+            ? 'Review cancelled — showing unverified findings received before cancellation.'
+            : state.status === 'error'
+              ? 'Review stopped with an error — showing unverified findings received so far.'
+              : 'Streaming unverified specialist findings — the verifier will deduplicate and finalize them shortly.'}
         </div>
       )}
 
@@ -266,6 +279,14 @@ export function FindingsTab({
               </span>
             ))}
           </div>
+
+          {verifyMeta && (
+            <p className="verify-note">
+              Verifier merged {verifyMeta.merged_count ?? 0} duplicate
+              {verifyMeta.merged_count === 1 ? '' : 's'}, dropped{' '}
+              {verifyMeta.dropped_count ?? 0}.
+            </p>
+          )}
 
           {result.summary && <p className="summary-text">{result.summary}</p>}
         </div>

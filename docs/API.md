@@ -44,3 +44,7 @@ Event types emitted during a review:
 - `"bandit"` — reported by Bandit
 - `"llm"` — reported by an LLM specialist
 - `"ruff+bandit"`, `"ruff+llm"`, `"bandit+llm"`, `"ruff+bandit+llm"` — merged finding corroborated by multiple sources
+
+## Dev-Only Failure Simulation (`MOCK_FAIL_AGENTS`)
+
+For testing degraded reviews and retry warnings offline, set `MOCK_FAIL_AGENTS` in `backend/.env` (for example `MOCK_FAIL_AGENTS=security,style`). This setting is honored **only** when `LLM_PROVIDER=mock` (or when running in mock mode) and simulates HTTP 503 failures for the listed agents.

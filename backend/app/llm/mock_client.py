@@ -15,7 +15,7 @@ from app.agent.prompts import (
     VerifierOutput,
 )
 from app.agent.dedup import merge_duplicate_findings
-from app.llm.base import LLMClient, LLMResponseError
+from app.llm.base import LLMClient, LLMError, LLMResponseError
 from app.schemas import Category, Finding, ReviewResult
 
 T = TypeVar("T", bound=BaseModel)
@@ -315,8 +315,20 @@ class MockLLMClient(LLMClient):
     provider_name = "mock"
     model_name = "mock-reviewer-v1"
 
-    def __init__(self, delay_seconds: float = 0.25) -> None:
+    def __init__(
+        self,
+        delay_seconds: float = 0.25,
+        fail_agents: list[str] | set[str] | None = None,
+    ) -> None:
         self._delay_seconds = delay_seconds
+        self._fail_agents = {a.strip().lower() for a in (fail_agents or []) if a.strip()}
+
+    def _maybe_simulate_failure(self, role: str) -> None:
+        if role in self._fail_agents:
+            raise LLMError(
+                f"Mock simulated 503 failure for '{role}'.",
+                status_code=503,
+            )
 
     def generate_text(self, system: str, prompt: str) -> str:
         time.sleep(max(0.5, self._delay_seconds))
@@ -327,12 +339,17 @@ class MockLLMClient(LLMClient):
         time.sleep(self._delay_seconds)
 
         if schema is ReviewPlan or issubclass(schema, ReviewPlan):
+            self._maybe_simulate_failure("planner")
             return schema.model_validate(self._mock_plan(prompt).model_dump())
 
         if schema is SpecialistTurn or issubclass(schema, SpecialistTurn):
+            cat_match = re.search(r"'(\w+)' Specialist", system)
+            category = cat_match.group(1) if cat_match else "bug"
+            self._maybe_simulate_failure(category)
             return schema.model_validate(self._mock_specialist(system, prompt).model_dump())
 
         if schema is VerifierOutput or issubclass(schema, VerifierOutput):
+            self._maybe_simulate_failure("verifier")
             return schema.model_validate(self._mock_verifier(prompt).model_dump())
 
         if schema is ReviewResult or issubclass(schema, ReviewResult):

@@ -6,11 +6,27 @@ import { FindingsTab } from './components/FindingsTab'
 import { Header } from './components/Header'
 import { AVAILABLE_FIXTURES } from './fixtures'
 import { initialReviewState, reviewReducer } from './lib/reviewReducer'
+import { startReviewStream, StreamHttpError } from './lib/reviewStream'
 import { parseSseText } from './lib/sseParser'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 const DEFAULT_MAX_CODE_CHARS = 20000
 const REPLAY_INTERVAL_MS = 110
+
+function parseCooldownSeconds(detail) {
+  const match = String(detail || '').match(/(\d+(?:\.\d+)?)\s*s/i)
+  if (match) {
+    return Math.max(1, Math.ceil(Number(match[1])))
+  }
+  return 3
+}
+
+function formatElapsed(ms) {
+  if (typeof ms !== 'number' || ms < 0) {
+    return '0.0s'
+  }
+  return `${(ms / 1000).toFixed(1)}s`
+}
 
 function App() {
   const [backendStatus, setBackendStatus] = useState('checking')
@@ -29,14 +45,25 @@ function App() {
   const [language, setLanguage] = useState('python')
   const [mode, setMode] = useState('code')
   const [highlightedRange, setHighlightedRange] = useState(null)
-  const [runNotice, setRunNotice] = useState('')
+
+  const [runError, setRunError] = useState('')
+  const [canRetry, setCanRetry] = useState(false)
+  const [cooldownSeconds, setCooldownSeconds] = useState(0)
 
   const [activeTab, setActiveTab] = useState('trace')
   const [selectedFixtureId, setSelectedFixtureId] = useState(
     AVAILABLE_FIXTURES[0]?.id || '',
   )
   const [reviewState, dispatch] = useReducer(reviewReducer, initialReviewState)
+
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const [idleSeconds, setIdleSeconds] = useState(0)
+  const [runSeq, setRunSeq] = useState(0)
+
   const replayTimerRef = useRef(null)
+  const abortControllerRef = useRef(null)
+  const startedAtRef = useRef(null)
+  const lastActivityRef = useRef(null)
 
   function stopReplayTimer() {
     if (replayTimerRef.current !== null) {
@@ -102,13 +129,45 @@ function App() {
     return () => {
       cancelled = true
       stopReplayTimer()
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
     }
   }, [])
+
+  // Live elapsed timer & stale-activity tracker while running
+  useEffect(() => {
+    if (reviewState.status !== 'running') {
+      return undefined
+    }
+    const timer = setInterval(() => {
+      const now = Date.now()
+      if (startedAtRef.current !== null) {
+        setElapsedMs(now - startedAtRef.current)
+      }
+      if (lastActivityRef.current !== null) {
+        setIdleSeconds(Math.floor((now - lastActivityRef.current) / 1000))
+      }
+    }, 250)
+    return () => clearInterval(timer)
+  }, [reviewState.status])
+
+  // 429 cooldown countdown timer
+  useEffect(() => {
+    if (cooldownSeconds <= 0) {
+      return undefined
+    }
+    const timer = setTimeout(() => {
+      setCooldownSeconds((prev) => Math.max(0, prev - 1))
+    }, 1000)
+    return () => clearTimeout(timer)
+  }, [cooldownSeconds])
 
   async function handleSelectSample(sampleId) {
     setSelectedSampleId(sampleId)
     setHighlightedRange(null)
-    setRunNotice('')
+    setRunError('')
+    setCanRetry(false)
     if (!sampleId) {
       return
     }
@@ -135,6 +194,9 @@ function App() {
   }
 
   function handleClear() {
+    if (reviewState.status === 'running') {
+      return
+    }
     stopReplayTimer()
     setSelectedSampleId('')
     setCode('')
@@ -142,17 +204,105 @@ function App() {
     setLanguage('python')
     setMode('code')
     setHighlightedRange(null)
-    setRunNotice('')
+    setRunError('')
+    setCanRetry(false)
+    setElapsedMs(0)
+    setIdleSeconds(0)
     dispatch({ type: 'RESET' })
   }
 
-  function handleRunReviewClick() {
-    setRunNotice(
-      'Live review is connected in Step 7. Use "Load demo result" on the right to replay a recorded review.',
-    )
+  async function handleRunReview() {
+    if (reviewState.status === 'running') {
+      return
+    }
+    stopReplayTimer()
+    setHighlightedRange(null)
+    setRunError('')
+    setCanRetry(false)
+    setActiveTab('trace')
+
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const now = Date.now()
+    startedAtRef.current = now
+    lastActivityRef.current = now
+    setElapsedMs(0)
+    setIdleSeconds(0)
+    setRunSeq((n) => n + 1)
+
+    dispatch({ type: 'LIVE_START', sourceLabel: 'Live stream' })
+
+    let receivedAnyEvent = false
+
+    try {
+      await startReviewStream({
+        apiBaseUrl: API_BASE_URL,
+        request: {
+          code,
+          filename: filename.trim() || 'snippet.py',
+          language,
+          mode,
+        },
+        signal: controller.signal,
+        onActivity: () => {
+          lastActivityRef.current = Date.now()
+          setIdleSeconds(0)
+        },
+        onEvent: (evt) => {
+          receivedAnyEvent = true
+          dispatch({ type: evt.event, payload: evt.data })
+        },
+      })
+      if (startedAtRef.current !== null) {
+        setElapsedMs(Date.now() - startedAtRef.current)
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        dispatch({ type: 'CANCEL_REVIEW' })
+      } else if (err instanceof StreamHttpError) {
+        if (!receivedAnyEvent) {
+          dispatch({ type: 'RESET' })
+        }
+        if (err.status === 429) {
+          const waitSecs = parseCooldownSeconds(err.message)
+          setCooldownSeconds(waitSecs)
+          setRunError(
+            `${err.message} You can run again in ${waitSecs}s.`,
+          )
+        } else {
+          setRunError(err.message)
+        }
+      } else {
+        const message =
+          err?.message ||
+          'Network error or backend unreachable while running the review.'
+        setCanRetry(true)
+        if (receivedAnyEvent) {
+          dispatch({ type: 'CONNECTION_ERROR', message })
+        } else {
+          dispatch({ type: 'RESET' })
+          setRunError(
+            `Could not connect to the backend (${message}). Check that the server is running and retry.`,
+          )
+        }
+      }
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null
+      }
+    }
+  }
+
+  function handleStopReview() {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
   }
 
   function handleLoadDemoResult() {
+    if (reviewState.status === 'running') {
+      return
+    }
     const fixture = AVAILABLE_FIXTURES.find((f) => f.id === selectedFixtureId)
     if (!fixture) {
       return
@@ -160,8 +310,14 @@ function App() {
 
     stopReplayTimer()
     setHighlightedRange(null)
-    setRunNotice('')
+    setRunError('')
+    setCanRetry(false)
     setActiveTab('trace')
+    startedAtRef.current = Date.now()
+    lastActivityRef.current = Date.now()
+    setElapsedMs(0)
+    setIdleSeconds(0)
+    setRunSeq((n) => n + 1)
 
     const parsedEvents = parseSseText(fixture.rawText)
     dispatch({
@@ -177,6 +333,7 @@ function App() {
       }
       const evt = parsedEvents[idx]
       idx += 1
+      lastActivityRef.current = Date.now()
       dispatch({ type: evt.event, payload: evt.data })
       replayTimerRef.current = setTimeout(stepNext, REPLAY_INTERVAL_MS)
     }
@@ -194,8 +351,10 @@ function App() {
     })
   }
 
+  const isRunning = reviewState.status === 'running'
   const findingsCount =
     reviewState.result?.findings?.length ?? reviewState.liveFindings.length
+  const totalDurationMs = reviewState.result?.duration_ms ?? elapsedMs
 
   return (
     <div className="app-shell">
@@ -211,6 +370,7 @@ function App() {
           onCodeChange={(next) => {
             setCode(next)
             setHighlightedRange(null)
+            setRunError('')
           }}
           filename={filename}
           onFilenameChange={setFilename}
@@ -226,9 +386,14 @@ function App() {
           samplesError={samplesError}
           sampleContentLoading={sampleContentLoading}
           highlightedRange={highlightedRange}
+          isRunning={isRunning}
+          cooldownSeconds={cooldownSeconds}
+          runError={runError}
+          canRetry={canRetry}
           onClear={handleClear}
-          onRunReviewClick={handleRunReviewClick}
-          runNotice={runNotice}
+          onRunReviewClick={handleRunReview}
+          onStopClick={handleStopReview}
+          onRetryClick={handleRunReview}
         />
 
         <section className="panel results-panel" aria-label="Review results">
@@ -270,6 +435,7 @@ function App() {
                   className="select-input demo-select"
                   aria-label="Demo fixture"
                   value={selectedFixtureId}
+                  disabled={isRunning}
                   onChange={(e) => setSelectedFixtureId(e.target.value)}
                 >
                   {AVAILABLE_FIXTURES.map((fixture) => (
@@ -281,6 +447,7 @@ function App() {
                 <button
                   type="button"
                   className="btn-secondary btn-compact"
+                  disabled={isRunning}
                   onClick={handleLoadDemoResult}
                 >
                   Load demo result
@@ -291,13 +458,25 @@ function App() {
 
           {reviewState.status !== 'idle' && reviewState.sourceLabel && (
             <div className="replay-status-bar">
-              <span className="tag tag-demo">{reviewState.sourceLabel}</span>
+              <span
+                className={`tag ${
+                  reviewState.sourceLabel === 'Live stream'
+                    ? 'tag-live'
+                    : 'tag-demo'
+                }`}
+              >
+                {reviewState.sourceLabel}
+              </span>
               <span className="replay-status-meta">
                 {reviewState.status === 'running'
-                  ? 'Replaying events...'
+                  ? `Running · ${formatElapsed(elapsedMs)}`
                   : reviewState.status === 'done'
-                    ? `Completed · ${reviewState.result?.llm_calls_used ?? 0} LLM calls`
-                    : 'Stopped with error'}
+                    ? `Completed in ${formatElapsed(totalDurationMs)} · ${
+                        reviewState.result?.llm_calls_used ?? 0
+                      } LLM calls`
+                    : reviewState.status === 'cancelled'
+                      ? `Review cancelled · ${formatElapsed(elapsedMs)}`
+                      : `Stopped with error · ${formatElapsed(elapsedMs)}`}
               </span>
             </div>
           )}
@@ -309,7 +488,14 @@ function App() {
                 role="tabpanel"
                 aria-labelledby="tab-trace"
               >
-                <AgentTraceTab state={reviewState} />
+                <AgentTraceTab
+                  key={runSeq}
+                  state={reviewState}
+                  idleSeconds={idleSeconds}
+                  canRetry={canRetry}
+                  onStopClick={handleStopReview}
+                  onRetryClick={handleRunReview}
+                />
               </div>
             ) : (
               <div

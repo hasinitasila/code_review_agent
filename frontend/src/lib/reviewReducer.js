@@ -46,12 +46,13 @@ function createInitialAgents() {
 }
 
 export const initialReviewState = {
-  status: 'idle', // 'idle' | 'running' | 'done' | 'error'
+  status: 'idle', // 'idle' | 'running' | 'done' | 'cancelled' | 'error'
   sourceLabel: '',
   meta: null,
   events: [],
   agents: createInitialAgents(),
   plan: null,
+  verifyMeta: null,
   warnings: [],
   liveFindings: [],
   result: null,
@@ -121,6 +122,16 @@ export function splitSourceTags(source) {
     .filter(Boolean)
 }
 
+function stopRunningAgents(agents) {
+  const updated = { ...agents }
+  for (const key of Object.keys(updated)) {
+    if (updated[key].status === 'running') {
+      updated[key] = { ...updated[key], status: 'waiting' }
+    }
+  }
+  return updated
+}
+
 export function reviewReducer(state, action) {
   const payload = action.payload
 
@@ -132,11 +143,33 @@ export function reviewReducer(state, action) {
       }
 
     case 'REPLAY_START':
+    case 'LIVE_START':
       return {
         ...initialReviewState,
         agents: createInitialAgents(),
         status: 'running',
-        sourceLabel: action.sourceLabel || 'Demo replay (recorded)',
+        sourceLabel:
+          action.sourceLabel ||
+          (action.type === 'LIVE_START'
+            ? 'Live stream'
+            : 'Demo replay (recorded)'),
+      }
+
+    case 'CANCEL_REVIEW':
+      return {
+        ...state,
+        status: 'cancelled',
+        agents: stopRunningAgents(state.agents),
+        errorMessage: null,
+      }
+
+    case 'CONNECTION_ERROR':
+      return {
+        ...state,
+        status: 'error',
+        agents: stopRunningAgents(state.agents),
+        errorMessage:
+          action.message || 'Lost connection while streaming the review.',
       }
 
     case 'started': {
@@ -217,7 +250,7 @@ export function reviewReducer(state, action) {
         findingCount: prevCount + 1,
       })
       const liveFindings = payload?.data
-        ? [...state.liveFindings, payload.data]
+        ? [...state.liveFindings, { ...payload.data, unverified: true }]
         : state.liveFindings
       return {
         ...state,
@@ -235,6 +268,7 @@ export function reviewReducer(state, action) {
         ...state,
         events: [...state.events, payload],
         agents,
+        verifyMeta: payload?.data || state.verifyMeta,
       }
     }
 
@@ -333,7 +367,7 @@ export function reviewReducer(state, action) {
       const agents =
         payload && typeof payload === 'object'
           ? appendAgentEvent(state.agents, payload, 'failed')
-          : state.agents
+          : stopRunningAgents(state.agents)
       return {
         ...state,
         status: 'error',

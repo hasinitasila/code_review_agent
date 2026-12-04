@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentTraceTab } from '../components/AgentTraceTab'
 import { FindingsTab } from '../components/FindingsTab'
 import { AVAILABLE_FIXTURES } from '../fixtures'
@@ -22,6 +22,10 @@ function replayAll(rawText) {
 }
 
 describe('reviewReducer and UI rendering', () => {
+  afterEach(() => {
+    cleanup()
+  })
+
   it('filters bogus plan targets like "0" and keeps warning from Gemini fixture', () => {
     const geminiFixture = AVAILABLE_FIXTURES.find((f) => f.id === 'gemini')
     expect(geminiFixture).toBeDefined()
@@ -103,5 +107,29 @@ describe('reviewReducer and UI rendering', () => {
     expect(screen.getByText('bandit')).toBeInTheDocument()
     expect(screen.getByText('llm')).toBeInTheDocument()
     expect(screen.getByText('custom_tool')).toBeInTheDocument()
+  })
+
+  it('loads the recorded degraded fixture and renders Partial review banner from it', () => {
+    const degradedFixture = AVAILABLE_FIXTURES.find((f) => f.id === 'degraded')
+    expect(degradedFixture).toBeDefined()
+    expect(degradedFixture.label).toBe('Degraded (recorded)')
+
+    const state = replayAll(degradedFixture.rawText)
+    expect(state.status).toBe('done')
+    expect(state.result.degraded).toBe(true)
+    expect(state.result.failed_agents).toEqual(['security', 'style'])
+    expect(state.agents.security.status).toBe('failed')
+    expect(state.agents.style.status).toBe('failed')
+
+    render(
+      <FindingsTab
+        state={state}
+        highlightedRange={null}
+        onJumpToLines={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Partial review/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/security, style/i)
   })
 })

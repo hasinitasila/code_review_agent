@@ -285,3 +285,22 @@ def test_truncate_thinking_word_boundary_and_source_merging() -> None:
     assert count == 1
     assert len(merged) == 1
     assert merged[0].source == "ruff+llm"
+
+
+def test_mock_fail_agents_triggers_degraded_review() -> None:
+    cfg = Settings(
+        llm_provider="mock",
+        mock_fail_agents="security,style",
+        llm_max_retries=0,
+    )
+    buggy_code = (SAMPLES_DIR / "buggy_app.py").read_text(encoding="utf-8")
+
+    result, _ = run_review_with_trace(
+        ReviewRequest(code=buggy_code, filename="buggy_app.py", language="python"),
+        settings=cfg,
+    )
+
+    assert result.degraded is True
+    assert result.failed_agents == ["security", "style"]
+    assert "security and style agents did not complete" in result.summary
+    assert len(result.findings) >= 5

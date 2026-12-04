@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AGENT_GROUPS } from '../lib/reviewReducer'
 
 const EVENT_BADGE_MAP = {
@@ -33,17 +33,56 @@ function formatDuration(ms) {
   return `${(ms / 1000).toFixed(2)} s`
 }
 
-export function AgentTraceTab({ state }) {
+export function AgentTraceTab({
+  state,
+  idleSeconds = 0,
+  canRetry = false,
+  onStopClick,
+  onRetryClick,
+}) {
   const [warningsExpanded, setWarningsExpanded] = useState(false)
+  const [autoScroll, setAutoScroll] = useState(true)
+  const scrollContainerRef = useRef(null)
+
+  useEffect(() => {
+    if (!autoScroll || !scrollContainerRef.current) {
+      return
+    }
+    const el = scrollContainerRef.current
+    el.scrollTop = el.scrollHeight
+  }, [state.events.length, autoScroll])
+
+  function handleScroll() {
+    const el = scrollContainerRef.current
+    if (!el) {
+      return
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (distanceFromBottom > 36) {
+      if (autoScroll) {
+        setAutoScroll(false)
+      }
+    } else if (!autoScroll) {
+      setAutoScroll(true)
+    }
+  }
+
+  function handleJumpToLatest() {
+    setAutoScroll(true)
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop =
+        scrollContainerRef.current.scrollHeight
+    }
+  }
 
   if (state.status === 'idle') {
     return (
       <div className="empty-state">
         <p className="empty-title">No agent trace yet</p>
         <p className="empty-subtitle">
-          Choose a recorded demo from <strong>Load demo result</strong> above to
-          watch the orchestrator, planner, specialist agents, and verifier step
-          through a review.
+          Click <strong>Run review</strong> to watch the live multi-agent
+          pipeline, or pick a recorded demo from{' '}
+          <strong>Load demo result</strong>.
         </p>
       </div>
     )
@@ -51,18 +90,60 @@ export function AgentTraceTab({ state }) {
 
   return (
     <div className="trace-container">
+      {state.status === 'cancelled' && (
+        <div className="banner banner-neutral" role="status">
+          <strong>Review cancelled</strong> — partial trace and any findings
+          received so far were kept.
+        </div>
+      )}
+
       {state.status === 'error' && state.errorMessage && (
-        <div className="banner banner-error" role="alert">
-          <strong>Review error:</strong> {state.errorMessage}
+        <div className="banner banner-error banner-error-row" role="alert">
+          <div>
+            <strong>Review error:</strong> {state.errorMessage}
+          </div>
+          {canRetry && onRetryClick && (
+            <button
+              type="button"
+              className="banner-retry-btn"
+              onClick={onRetryClick}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {state.status === 'running' && idleSeconds >= 30 && (
+        <div className="banner banner-warning banner-warning-header" role="status">
+          <span>
+            {idleSeconds >= 60
+              ? 'Still waiting for the model (60s+) — you can stop if needed.'
+              : 'Still waiting for the model...'}
+          </span>
+          {idleSeconds >= 60 && onStopClick && (
+            <button
+              type="button"
+              className="banner-toggle"
+              onClick={onStopClick}
+            >
+              Stop
+            </button>
+          )}
         </div>
       )}
 
       {state.warnings.length > 0 && (
-        <div className="banner banner-warning" role="region" aria-label="Review warnings">
+        <div
+          className="banner banner-warning"
+          role="region"
+          aria-label="Review warnings"
+        >
           <div className="banner-warning-header">
             <span>
               <strong>
-                {state.warnings.length} warning{state.warnings.length === 1 ? '' : 's'}
+                {state.warnings.length} warning
+                {state.warnings.length === 1 ? '' : 's'}
               </strong>{' '}
               during review
             </span>
@@ -121,61 +202,83 @@ export function AgentTraceTab({ state }) {
         </div>
       )}
 
-      <div className="agent-timeline" role="list" aria-label="Agent timeline">
-        {AGENT_GROUPS.map((group) => {
-          const agent = state.agents[group.key]
-          const statusMeta = STATUS_DISPLAY[agent.status] || STATUS_DISPLAY.waiting
-          const formattedDuration = formatDuration(agent.durationMs)
-          const showFindingCount =
-            agent.findingCount > 0 ||
-            ['bug', 'security', 'performance', 'style'].includes(group.key)
+      <div className="timeline-scroll-wrapper">
+        {!autoScroll && (
+          <button
+            type="button"
+            className="jump-latest-btn"
+            onClick={handleJumpToLatest}
+          >
+            Jump to latest ↓
+          </button>
+        )}
 
-          return (
-            <div key={group.key} className="agent-card" role="listitem">
-              <div className="agent-card-header">
-                <div className="agent-title-row">
-                  <span className="agent-name">{group.label}</span>
-                  <span className={`agent-status-pill ${statusMeta.className}`}>
-                    <span className="badge-dot" aria-hidden="true" />
-                    {statusMeta.label}
-                  </span>
-                </div>
-                <div className="agent-stats">
-                  {showFindingCount && (
-                    <span className="agent-stat">
-                      {agent.findingCount} finding
-                      {agent.findingCount === 1 ? '' : 's'}
+        <div
+          ref={scrollContainerRef}
+          className="agent-timeline agent-timeline-scroll"
+          role="list"
+          aria-label="Agent timeline"
+          onScroll={handleScroll}
+        >
+          {AGENT_GROUPS.map((group) => {
+            const agent = state.agents[group.key]
+            const statusMeta =
+              STATUS_DISPLAY[agent.status] || STATUS_DISPLAY.waiting
+            const formattedDuration = formatDuration(agent.durationMs)
+            const showFindingCount =
+              agent.findingCount > 0 ||
+              ['bug', 'security', 'performance', 'style'].includes(group.key)
+
+            return (
+              <div key={group.key} className="agent-card" role="listitem">
+                <div className="agent-card-header">
+                  <div className="agent-title-row">
+                    <span className="agent-name">{group.label}</span>
+                    <span className={`agent-status-pill ${statusMeta.className}`}>
+                      <span className="badge-dot" aria-hidden="true" />
+                      {statusMeta.label}
                     </span>
-                  )}
-                  {formattedDuration && (
-                    <span className="agent-stat">{formattedDuration}</span>
-                  )}
+                  </div>
+                  <div className="agent-stats">
+                    {showFindingCount && (
+                      <span className="agent-stat">
+                        {agent.findingCount} finding
+                        {agent.findingCount === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {formattedDuration && (
+                      <span className="agent-stat">{formattedDuration}</span>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              {agent.events.length > 0 && (
-                <ul className="agent-events">
-                  {agent.events.map((evt, idx) => {
-                    const meta =
-                      EVENT_BADGE_MAP[evt.type] || EVENT_BADGE_MAP.started
-                    return (
-                      <li key={evt.id || `${group.key}-${idx}`} className="agent-event-row">
-                        <span
-                          className={`evt-badge ${meta.className}`}
-                          aria-label={meta.label}
-                          title={evt.type}
+                {agent.events.length > 0 && (
+                  <ul className="agent-events">
+                    {agent.events.map((evt, idx) => {
+                      const meta =
+                        EVENT_BADGE_MAP[evt.type] || EVENT_BADGE_MAP.started
+                      return (
+                        <li
+                          key={evt.id || `${group.key}-${idx}`}
+                          className="agent-event-row"
                         >
-                          <span aria-hidden="true">{meta.icon}</span>
-                        </span>
-                        <span className="evt-message">{evt.message}</span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </div>
-          )
-        })}
+                          <span
+                            className={`evt-badge ${meta.className}`}
+                            aria-label={meta.label}
+                            title={evt.type}
+                          >
+                            <span aria-hidden="true">{meta.icon}</span>
+                          </span>
+                          <span className="evt-message">{evt.message}</span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            )
+          })}
+        </div>
       </div>
     </div>
   )

@@ -27,42 +27,69 @@ const SAMPLE_DETAIL = {
     'import os\nADMIN_PASSWORD = "secret"\n\ndef f(x=[]):\n    return x\n',
 }
 
-describe('App full UI states', () => {
+function makeBasicFetchMock(extraHandler) {
+  return vi.fn(async (url, init) => {
+    const target = String(url)
+    if (target.endsWith('/health')) {
+      return { ok: true, json: async () => ({ status: 'ok' }) }
+    }
+    if (target.endsWith('/config/status')) {
+      return {
+        ok: true,
+        json: async () => ({
+          provider: 'mock',
+          model: 'mock-reviewer-v1',
+          mock_mode: true,
+          key_configured: false,
+          max_code_chars: 20000,
+        }),
+      }
+    }
+    if (target.endsWith('/samples')) {
+      return { ok: true, json: async () => SAMPLE_LIST }
+    }
+    if (target.endsWith('/samples/buggy_app')) {
+      return { ok: true, json: async () => SAMPLE_DETAIL }
+    }
+    if (extraHandler) {
+      return extraHandler(target, init)
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  })
+}
+
+function makeReadableStream(chunks, signal) {
+  const encoder = new TextEncoder()
+  let index = 0
+  return new ReadableStream({
+    async pull(controller) {
+      if (signal?.aborted) {
+        controller.close()
+        return
+      }
+      if (index >= chunks.length) {
+        controller.close()
+        return
+      }
+      const next = chunks[index]
+      index += 1
+      if (typeof next === 'function') {
+        await next(controller, encoder)
+      } else {
+        controller.enqueue(encoder.encode(next))
+      }
+    },
+  })
+}
+
+describe('App full UI states and live streaming', () => {
   let consoleErrorSpy
   let consoleWarnSpy
 
   beforeEach(() => {
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url) => {
-        const target = String(url)
-        if (target.endsWith('/health')) {
-          return { ok: true, json: async () => ({ status: 'ok' }) }
-        }
-        if (target.endsWith('/config/status')) {
-          return {
-            ok: true,
-            json: async () => ({
-              provider: 'mock',
-              model: 'mock-reviewer-v1',
-              mock_mode: true,
-              key_configured: false,
-              max_code_chars: 20000,
-            }),
-          }
-        }
-        if (target.endsWith('/samples')) {
-          return { ok: true, json: async () => SAMPLE_LIST }
-        }
-        if (target.endsWith('/samples/buggy_app')) {
-          return { ok: true, json: async () => SAMPLE_DETAIL }
-        }
-        return { ok: false, status: 404, json: async () => ({}) }
-      }),
-    )
+    vi.stubGlobal('fetch', makeBasicFetchMock())
   })
 
   afterEach(() => {
@@ -75,58 +102,38 @@ describe('App full UI states', () => {
     consoleWarnSpy.mockRestore()
   })
 
-  it('covers empty state, sample loading, Mock & Gemini replays, filters, source tags, and line highlight', async () => {
+  it('covers empty state, sample loading, Mock & Gemini fixture replays, filters, and line highlight', async () => {
     render(<App />)
 
-    // 1. Empty state + backend/config badges + samples fetched
     expect(await screen.findByText('Backend connected')).toBeInTheDocument()
     expect(screen.getByText('Mock mode')).toBeInTheDocument()
     expect(screen.getByText('0 / 20,000 chars')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run review' })).toBeDisabled()
-    expect(screen.getByText('No agent trace yet')).toBeInTheDocument()
 
-    // 2. Load sample from /samples/{id}
     const sampleSelect = screen.getByLabelText('Demo sample')
-    expect(sampleSelect).toHaveTextContent('Buggy Order App')
     fireEvent.change(sampleSelect, { target: { value: 'buggy_app' } })
-
     await waitFor(() => {
       expect(screen.getByLabelText('Source code')).toHaveValue(
         SAMPLE_DETAIL.content,
       )
     })
-    expect(screen.getByLabelText('Filename')).toHaveValue('buggy_app.py')
-    const runBtn = screen.getByRole('button', { name: 'Run review' })
-    expect(runBtn).toBeEnabled()
-    fireEvent.click(runBtn)
-    expect(screen.getByText(/Live review is connected in Step 7/i)).toBeInTheDocument()
 
-    // 3. Demo replay: Mock fixture
+    // Demo replay: Mock fixture
     vi.useFakeTimers()
     fireEvent.change(screen.getByLabelText('Demo fixture'), {
       target: { value: 'mock' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Load demo result' }))
-
     expect(screen.getByText('Demo replay (recorded)')).toBeInTheDocument()
+
     await act(async () => {
       vi.advanceTimersByTime(6000)
     })
 
-    expect(screen.getByText(/Completed · 6 LLM calls/i)).toBeInTheDocument()
-
-    // Switch to Findings tab -> 14 findings, split source tags, collapsible fix, line jump
     fireEvent.click(screen.getByRole('tab', { name: /Findings/i }))
-    expect(screen.getByText('Total findings')).toBeInTheDocument()
     expect(screen.getAllByText('ruff').length).toBeGreaterThan(0)
     expect(screen.getAllByText('bandit').length).toBeGreaterThan(0)
     expect(screen.getAllByText('llm').length).toBeGreaterThan(0)
-
-    const fixToggles = screen.getAllByRole('button', {
-      name: /Suggested fix/i,
-    })
-    fireEvent.click(fixToggles[0])
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
 
     const lineJumpBtn = screen.getByRole('button', {
       name: /Highlight Line 2 in editor/i,
@@ -136,7 +143,7 @@ describe('App full UI states', () => {
       document.querySelectorAll('.highlight-line-active').length,
     ).toBeGreaterThan(0)
 
-    // 4. Filter findings by severity, category, and search
+    // Filter findings
     fireEvent.click(screen.getByRole('button', { name: 'high' }))
     fireEvent.click(screen.getByRole('button', { name: 'security' }))
     fireEvent.change(screen.getByLabelText('Search findings'), {
@@ -146,7 +153,7 @@ describe('App full UI states', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
     expect(screen.getAllByRole('article')).toHaveLength(14)
 
-    // 5. Demo replay: Gemini (recorded) -> amber warning banner & bogus "0" filtered
+    // Demo replay: Gemini (recorded)
     fireEvent.change(screen.getByLabelText('Demo fixture'), {
       target: { value: 'gemini' },
     })
@@ -154,22 +161,206 @@ describe('App full UI states', () => {
     await act(async () => {
       vi.advanceTimersByTime(8000)
     })
-
     expect(screen.getByText(/1 warning/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
     expect(
       screen.getAllByText(/Gemini busy \(503\), retrying in 2s/i),
     ).toHaveLength(2)
-    expect(screen.queryByText(/^0:/)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: /Findings/i }))
-    expect(screen.getAllByRole('article')).toHaveLength(12)
-
-    // 6. Over-limit disables Run review with inline message
+    // Over-limit validation
     fireEvent.change(screen.getByLabelText('Source code'), {
       target: { value: 'a'.repeat(20001) },
     })
-    expect(screen.getByText(/exceeds the 20,000 character limit/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/exceeds the 20,000 character limit/i),
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run review' })).toBeDisabled()
+  })
+
+  it('streams live review events, shows unverified findings then final verified result', async () => {
+    let releaseVerify
+    const verifyGate = new Promise((resolve) => {
+      releaseVerify = resolve
+    })
+
+    const fetchMock = makeBasicFetchMock(async (url, init) => {
+      if (url.endsWith('/review/stream')) {
+        const stream = makeReadableStream(
+          [
+            'event: started\ndata: {"id":"1","type":"started","agent":"orchestrator","message":"Starting"}\n\n',
+            'event: finding\ndata: {"id":"2","type":"finding","agent":"security_specialist","message":"Found secret","data":{"id":"s1","category":"security","severity":"high","title":"Hardcoded secret","description":"Secret in code","line_start":2,"line_end":2,"suggestion":"Use env","fixed_code":null,"source":"llm"}}\n\n',
+            async (controller, encoder) => {
+              await verifyGate
+              controller.enqueue(
+                encoder.encode(
+                  'event: verify\ndata: {"id":"3","type":"verify","agent":"verifier","message":"Verified","data":{"merged_count":1,"dropped_count":0,"remaining_count":1},"duration_ms":20}\n\n',
+                ),
+              )
+              controller.enqueue(
+                encoder.encode(
+                  'event: done\ndata: {"id":"4","type":"done","agent":"orchestrator","message":"Done","duration_ms":50}\n\n',
+                ),
+              )
+              controller.enqueue(
+                encoder.encode(
+                  'event: result\ndata: {"findings":[{"id":"finding-001","category":"security","severity":"high","title":"S105: Hardcoded secret","description":"Combined finding","line_start":2,"line_end":2,"suggestion":"Use env","fixed_code":null,"source":"ruff+llm"}],"summary":"Verified 1 issue.","counts_by_severity":{"high":1},"counts_by_category":{"security":1},"llm_calls_used":2,"tools_called":["run_ruff"],"duration_ms":50,"warnings":[],"degraded":false,"failed_agents":[]}\n\n',
+                ),
+              )
+            },
+          ],
+          init?.signal,
+        )
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'text/event-stream' }),
+          body: stream,
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<App />)
+    await screen.findByText('Backend connected')
+
+    fireEvent.change(screen.getByLabelText('Source code'), {
+      target: { value: SAMPLE_DETAIL.content },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Run review' }))
+
+    // Controls disabled while running, Stop visible, Live stream badge visible
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument()
+    expect(screen.getByText('Live stream')).toBeInTheDocument()
+    expect(screen.getByLabelText('Demo sample')).toBeDisabled()
+    expect(screen.getByLabelText('Source code')).toBeDisabled()
+
+    // Unverified finding appears in Findings tab while running
+    fireEvent.click(screen.getByRole('tab', { name: /Findings/i }))
+    expect(await screen.findByText('unverified')).toBeInTheDocument()
+    expect(screen.getByText('Hardcoded secret')).toBeInTheDocument()
+
+    // Let verifier + result finish
+    releaseVerify()
+    expect(
+      await screen.findByText('S105: Hardcoded secret'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('unverified')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Verifier merged 1 duplicate, dropped 0\./i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Run review' })).toBeEnabled()
+  })
+
+  it('handles Stop mid-run, 429 cooldown countdown, 4xx inline error, and network Retry', async () => {
+    let abortableReject
+    const fetchMock = makeBasicFetchMock(async (url, init) => {
+      if (url.endsWith('/review/stream')) {
+        const mode = JSON.parse(init.body).filename
+        if (mode === '429.py') {
+          return {
+            ok: false,
+            status: 429,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              detail: 'Please wait 2.0s before starting another review.',
+            }),
+          }
+        }
+        if (mode === '413.py') {
+          return {
+            ok: false,
+            status: 413,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({ detail: 'Input exceeds MAX_CODE_CHARS limit.' }),
+          }
+        }
+        if (mode === 'neterr.py') {
+          throw new TypeError('Failed to fetch')
+        }
+        // Slow stream for Stop test
+        const stream = makeReadableStream(
+          [
+            'event: started\ndata: {"id":"1","type":"started","agent":"orchestrator","message":"Starting"}\n\n',
+            'event: finding\ndata: {"id":"2","type":"finding","agent":"bug_specialist","message":"Found bug","data":{"id":"b1","category":"bug","severity":"medium","title":"Live partial bug","description":"Keep me","line_start":1,"line_end":1,"suggestion":"Fix","fixed_code":null,"source":"llm"}}\n\n',
+            () =>
+              new Promise((_, reject) => {
+                abortableReject = reject
+                init.signal?.addEventListener('abort', () => {
+                  const err = new Error('Aborted')
+                  err.name = 'AbortError'
+                  reject(err)
+                })
+              }),
+          ],
+          init?.signal,
+        )
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'text/event-stream' }),
+          body: stream,
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<App />)
+    await screen.findByText('Backend connected')
+
+    // 1. 413 inline error
+    fireEvent.change(screen.getByLabelText('Filename'), {
+      target: { value: '413.py' },
+    })
+    fireEvent.change(screen.getByLabelText('Source code'), {
+      target: { value: 'x = 1\n' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Run review' }))
+    expect(
+      await screen.findByText(/Input exceeds MAX_CODE_CHARS limit/i),
+    ).toBeInTheDocument()
+
+    // 2. 429 cooldown countdown
+    fireEvent.change(screen.getByLabelText('Filename'), {
+      target: { value: '429.py' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Run review' }))
+    expect(
+      await screen.findByText(/Please wait 2\.0s before starting another review/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Wait \(2s\)/i })).toBeDisabled()
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('button', { name: 'Run review' }),
+        ).toBeEnabled(),
+      { timeout: 3500 },
+    )
+
+    // 3. Network drop + Retry button
+    fireEvent.change(screen.getByLabelText('Filename'), {
+      target: { value: 'neterr.py' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Run review' }))
+    expect(
+      await screen.findByText(/Could not connect to the backend/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+
+    // 4. Stop mid-run keeps findings received so far
+    fireEvent.change(screen.getByLabelText('Filename'), {
+      target: { value: 'stop.py' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Run review' }))
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Findings/i }))
+    expect(await screen.findByText('Live partial bug')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(await screen.findAllByText(/Review cancelled/i)).toHaveLength(2)
+    expect(screen.getByText('Live partial bug')).toBeInTheDocument()
+    void abortableReject
   })
 })

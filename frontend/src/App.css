@@ -369,8 +369,32 @@
   cursor: pointer;
 }
 
-.btn-secondary:hover {
+.btn-secondary:hover:not(:disabled) {
   background: #f8fafc;
+}
+
+.btn-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #dc2626;
+  border-radius: 9px;
+  padding: 0.55rem 1.1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger:hover {
+  background: #b91c1c;
+}
+
+.run-feedback {
+  margin-top: 0.6rem;
 }
 
 .btn-compact {
@@ -560,6 +584,31 @@
   color: #991b1b;
 }
 
+.banner-neutral {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+}
+
+.banner-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.banner-retry-btn {
+  background: #ffffff;
+  border: 1px solid #fca5a5;
+  color: #991b1b;
+  border-radius: 6px;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 /* Tags */
 .tag {
   display: inline-flex;
@@ -581,6 +630,58 @@
   background: #f3e8ff;
   color: #6b21a8;
   font-weight: 600;
+}
+
+.tag-live {
+  background: #dcfce7;
+  color: #166534;
+  font-weight: 600;
+}
+
+.tag-unverified {
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.finding-card-unverified {
+  border-style: dashed;
+  border-color: #cbd5e1;
+}
+
+.verify-note {
+  margin: 0.45rem 0 0;
+  font-size: 0.78rem;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.timeline-scroll-wrapper {
+  position: relative;
+}
+
+.agent-timeline-scroll {
+  max-height: 490px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.jump-latest-btn {
+  position: sticky;
+  top: 0.4rem;
+  float: right;
+  z-index: 2;
+  margin-bottom: 0.4rem;
+  border: 1px solid #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 9999px;
+  padding: 0.24rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
 .tag-category {

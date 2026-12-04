@@ -33,6 +33,9 @@ class Settings(BaseModel):
     review_timeout_seconds: int = Field(default=120, ge=10, le=600)
     review_cooldown_seconds: float = Field(default=3.0, ge=0.0, le=60.0)
 
+    # Dev-only mock failure simulation (comma-separated agent names, honored only in mock mode)
+    mock_fail_agents: list[str] = Field(default_factory=list)
+
     @field_validator("llm_provider", mode="before")
     @classmethod
     def normalize_provider(cls, value: object) -> str:
@@ -52,6 +55,15 @@ class Settings(BaseModel):
         if isinstance(value, str) and value.strip():
             return value.strip()
         return DEFAULT_GEMINI_MODEL
+
+    @field_validator("mock_fail_agents", mode="before")
+    @classmethod
+    def parse_mock_fail_agents(cls, value: object) -> list[str]:
+        if isinstance(value, list):
+            return [str(v).strip().lower() for v in value if str(v).strip()]
+        if isinstance(value, str):
+            return [part.strip().lower() for part in value.split(",") if part.strip()]
+        return []
 
     @property
     def key_configured(self) -> bool:
@@ -88,6 +100,7 @@ def load_settings() -> Settings:
         agent_timeout_seconds=int(os.getenv("AGENT_TIMEOUT_SECONDS", "30")),
         review_timeout_seconds=int(os.getenv("REVIEW_TIMEOUT_SECONDS", "120")),
         review_cooldown_seconds=float(os.getenv("REVIEW_COOLDOWN_SECONDS", "3")),
+        mock_fail_agents=os.getenv("MOCK_FAIL_AGENTS", ""),
     )
 
 
