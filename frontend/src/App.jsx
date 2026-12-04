@@ -4,6 +4,7 @@ import { AgentTraceTab } from './components/AgentTraceTab'
 import { CodeInputPanel } from './components/CodeInputPanel'
 import { FindingsTab } from './components/FindingsTab'
 import { Header } from './components/Header'
+import { HowItWorks } from './components/HowItWorks'
 import { AVAILABLE_FIXTURES } from './fixtures'
 import { initialReviewState, reviewReducer } from './lib/reviewReducer'
 import { startReviewStream, StreamHttpError } from './lib/reviewStream'
@@ -11,7 +12,23 @@ import { parseSseText } from './lib/sseParser'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 const DEFAULT_MAX_CODE_CHARS = 20000
-const REPLAY_INTERVAL_MS = 110
+const MAX_REPLAY_GAP_MS = 1500
+const MIN_REPLAY_GAP_MS = 25
+
+function computeReplayDelayMs(prevEvt, nextEvt, speedMultiplier) {
+  const prevRaw = prevEvt?.data?.timestamp
+  const nextRaw = nextEvt?.data?.timestamp
+  let gap = 90
+  if (prevRaw && nextRaw) {
+    const prevMs = Date.parse(prevRaw)
+    const nextMs = Date.parse(nextRaw)
+    if (!Number.isNaN(prevMs) && !Number.isNaN(nextMs)) {
+      gap = Math.min(Math.max(nextMs - prevMs, MIN_REPLAY_GAP_MS), MAX_REPLAY_GAP_MS)
+    }
+  }
+  const speed = speedMultiplier === 2 ? 2 : 1
+  return Math.max(15, Math.round(gap / speed))
+}
 
 function parseCooldownSeconds(detail) {
   const match = String(detail || '').match(/(\d+(?:\.\d+)?)\s*s/i)
@@ -54,6 +71,7 @@ function App() {
   const [selectedFixtureId, setSelectedFixtureId] = useState(
     AVAILABLE_FIXTURES[0]?.id || '',
   )
+  const [replaySpeed, setReplaySpeed] = useState(1)
   const [reviewState, dispatch] = useReducer(reviewReducer, initialReviewState)
 
   const [elapsedMs, setElapsedMs] = useState(0)
@@ -322,7 +340,7 @@ function App() {
     const parsedEvents = parseSseText(fixture.rawText)
     dispatch({
       type: 'REPLAY_START',
-      sourceLabel: 'Demo replay (recorded)',
+      sourceLabel: 'Replay (recorded)',
     })
 
     let idx = 0
@@ -335,10 +353,16 @@ function App() {
       idx += 1
       lastActivityRef.current = Date.now()
       dispatch({ type: evt.event, payload: evt.data })
-      replayTimerRef.current = setTimeout(stepNext, REPLAY_INTERVAL_MS)
+      if (idx >= parsedEvents.length) {
+        replayTimerRef.current = null
+        return
+      }
+      const nextEvt = parsedEvents[idx]
+      const delayMs = computeReplayDelayMs(evt, nextEvt, replaySpeed)
+      replayTimerRef.current = setTimeout(stepNext, delayMs)
     }
 
-    replayTimerRef.current = setTimeout(stepNext, 40)
+    replayTimerRef.current = setTimeout(stepNext, 30)
   }
 
   function handleJumpToLines(lineStart, lineEnd) {
@@ -363,6 +387,8 @@ function App() {
         llmMode={llmMode}
         modelName={modelName}
       />
+
+      <HowItWorks />
 
       <main className="workspace-grid">
         <CodeInputPanel
@@ -444,6 +470,16 @@ function App() {
                     </option>
                   ))}
                 </select>
+                <select
+                  className="select-input speed-select"
+                  aria-label="Replay speed"
+                  value={replaySpeed}
+                  disabled={isRunning}
+                  onChange={(e) => setReplaySpeed(Number(e.target.value))}
+                >
+                  <option value={1}>1x</option>
+                  <option value={2}>2x</option>
+                </select>
                 <button
                   type="button"
                   className="btn-secondary btn-compact"
@@ -505,6 +541,7 @@ function App() {
               >
                 <FindingsTab
                   state={reviewState}
+                  filename={filename}
                   highlightedRange={highlightedRange}
                   onJumpToLines={handleJumpToLines}
                 />
@@ -513,6 +550,11 @@ function App() {
           </div>
         </section>
       </main>
+
+      <footer className="app-footer">
+        Safety: Submitted code is analyzed statically as untrusted data and is
+        never executed.
+      </footer>
     </div>
   )
 }

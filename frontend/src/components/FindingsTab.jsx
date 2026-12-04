@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { buildMarkdownReport } from '../lib/exportReport'
 import { splitSourceTags } from '../lib/reviewReducer'
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info']
@@ -126,10 +127,16 @@ function FindingCard({ finding, isSelected, onJumpToLines }) {
   )
 }
 
-export function FindingsTab({ state, highlightedRange, onJumpToLines }) {
+export function FindingsTab({
+  state,
+  filename = 'snippet.py',
+  highlightedRange,
+  onJumpToLines,
+}) {
   const [selectedSeverities, setSelectedSeverities] = useState([])
   const [selectedCategories, setSelectedCategories] = useState([])
   const [searchText, setSearchText] = useState('')
+  const [copiedMarkdown, setCopiedMarkdown] = useState(false)
 
   const result = state.result
   const showingUnverified = !result && state.liveFindings.length > 0
@@ -211,9 +218,72 @@ export function FindingsTab({ state, highlightedRange, onJumpToLines }) {
   const sevCounts = result?.counts_by_severity || {}
   const catCounts = result?.counts_by_category || {}
   const verifyMeta = state.verifyMeta
+  const exportDisabled = findings.length === 0
+
+  async function handleCopyMarkdown() {
+    if (exportDisabled) {
+      return
+    }
+    const markdown = buildMarkdownReport({
+      filename,
+      result,
+      findings,
+    })
+    try {
+      await navigator.clipboard.writeText(markdown)
+      setCopiedMarkdown(true)
+      setTimeout(() => setCopiedMarkdown(false), 1800)
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  }
+
+  function handleDownloadJson() {
+    if (exportDisabled) {
+      return
+    }
+    const payload = result || {
+      findings,
+      summary: 'Partial unverified findings export.',
+      counts_by_severity: {},
+      counts_by_category: {},
+      degraded: false,
+      failed_agents: [],
+      warnings: (state.warnings || []).map((w) => w.message),
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${(filename || 'review').replace(/[^\w.-]+/g, '_')}-report.json`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <div className="findings-container">
+      <div className="export-toolbar" aria-label="Export findings">
+        <button
+          type="button"
+          className="btn-secondary btn-compact"
+          disabled={exportDisabled}
+          onClick={handleCopyMarkdown}
+        >
+          {copiedMarkdown ? 'Copied Markdown' : 'Copy report as Markdown'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary btn-compact"
+          disabled={exportDisabled}
+          onClick={handleDownloadJson}
+        >
+          Download JSON
+        </button>
+      </div>
       {result?.degraded && (
         <div className="banner banner-degraded" role="alert">
           <div className="banner-degraded-title">

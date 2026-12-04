@@ -152,7 +152,7 @@ export function reviewReducer(state, action) {
           action.sourceLabel ||
           (action.type === 'LIVE_START'
             ? 'Live stream'
-            : 'Demo replay (recorded)'),
+            : 'Replay (recorded)'),
       }
 
     case 'CANCEL_REVIEW':

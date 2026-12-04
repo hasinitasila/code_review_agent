@@ -123,14 +123,29 @@ describe('App full UI states and live streaming', () => {
     fireEvent.change(screen.getByLabelText('Demo fixture'), {
       target: { value: 'mock' },
     })
+    fireEvent.change(screen.getByLabelText('Replay speed'), {
+      target: { value: '2' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Load demo result' }))
-    expect(screen.getByText('Demo replay (recorded)')).toBeInTheDocument()
+    expect(screen.getByText('Replay (recorded)')).toBeInTheDocument()
 
     await act(async () => {
-      vi.advanceTimersByTime(6000)
+      vi.advanceTimersByTime(10000)
     })
 
+    // How it works toggle and footer safety note
+    fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
+    expect(screen.getByText('1. Prepare')).toBeInTheDocument()
+    expect(screen.getByText('6. Validation')).toBeInTheDocument()
+    expect(
+      screen.getByText(/analyzed statically as untrusted data and is never executed/i),
+    ).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('tab', { name: /Findings/i }))
+    expect(
+      screen.getByRole('button', { name: 'Copy report as Markdown' }),
+    ).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Download JSON' })).toBeEnabled()
     expect(screen.getAllByText('ruff').length).toBeGreaterThan(0)
     expect(screen.getAllByText('bandit').length).toBeGreaterThan(0)
     expect(screen.getAllByText('llm').length).toBeGreaterThan(0)
@@ -159,7 +174,7 @@ describe('App full UI states and live streaming', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Load demo result' }))
     await act(async () => {
-      vi.advanceTimersByTime(8000)
+      vi.advanceTimersByTime(25000)
     })
     expect(screen.getByText(/1 warning/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))

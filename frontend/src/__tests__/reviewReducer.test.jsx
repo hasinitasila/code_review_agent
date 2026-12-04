@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentTraceTab } from '../components/AgentTraceTab'
 import { FindingsTab } from '../components/FindingsTab'
 import { AVAILABLE_FIXTURES } from '../fixtures'
+import { buildMarkdownReport } from '../lib/exportReport'
 import {
   initialReviewState,
   reviewReducer,
@@ -131,5 +132,50 @@ describe('reviewReducer and UI rendering', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(/Partial review/i)
     expect(screen.getByRole('alert')).toHaveTextContent(/security, style/i)
+    expect(
+      screen.getByRole('button', { name: 'Copy report as Markdown' }),
+    ).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Download JSON' })).toBeEnabled()
+
+    const md = buildMarkdownReport({
+      filename: 'buggy_app.py',
+      result: state.result,
+      findings: state.result.findings,
+    })
+    expect(md).toContain('Partial review (degraded)')
+    expect(md).toContain('security, style')
+    expect(md).toContain('buggy_app.py')
+  })
+
+  it('disables export buttons when there are no findings', () => {
+    let state = reviewReducer(initialReviewState, {
+      type: 'REPLAY_START',
+      sourceLabel: 'Replay (recorded)',
+    })
+    state = reviewReducer(state, {
+      type: 'result',
+      payload: {
+        findings: [],
+        summary: 'Clean file.',
+        counts_by_severity: {},
+        counts_by_category: {},
+        degraded: false,
+        failed_agents: [],
+      },
+    })
+
+    render(
+      <FindingsTab
+        state={state}
+        filename="clean_app.py"
+        highlightedRange={null}
+        onJumpToLines={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByRole('button', { name: 'Copy report as Markdown' }),
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Download JSON' })).toBeDisabled()
   })
 })

@@ -1,3 +1,5 @@
+import re
+
 from app.schemas import Finding, FindingSource
 
 SEVERITY_ORDER: dict[str, int] = {
@@ -8,6 +10,66 @@ SEVERITY_ORDER: dict[str, int] = {
     "info": 4,
 }
 _SOURCE_ORDER: tuple[str, ...] = ("ruff", "bandit", "llm")
+
+_GENERIC_SUGGESTION_PREFIXES = (
+    "replace the insecure pattern",
+    "review this security pattern",
+    "refactor this loop or expression",
+    "address ",
+    "check the ",
+)
+_BOILERPLATE_DESC_RE = re.compile(
+    r"^(?:Ruff rule \w+|Bandit B\d+ \(confidence:)",
+    flags=re.IGNORECASE,
+)
+_IDENTIFIER_RE = re.compile(r"(?:`[^`]+`|'[^']+'|\b[a-z_][a-z0-9_]*\(\)|\b[a-z]+_[a-z0-9_]+\b)")
+
+
+def _has_source(source: str, target: str) -> bool:
+    return target in source.split("+")
+
+
+def _is_generic_suggestion(text: str) -> bool:
+    lowered = text.strip().lower()
+    return not lowered or lowered.startswith(_GENERIC_SUGGESTION_PREFIXES)
+
+
+def _pick_better_suggestion(existing: Finding, item: Finding) -> str:
+    existing_generic = _is_generic_suggestion(existing.suggestion)
+    item_generic = _is_generic_suggestion(item.suggestion)
+
+    if existing_generic and not item_generic:
+        return item.suggestion
+    if item_generic and not existing_generic:
+        return existing.suggestion
+    if _has_source(item.source, "llm") and not _has_source(existing.source, "llm"):
+        return item.suggestion
+    if _has_source(existing.source, "llm") and not _has_source(item.source, "llm"):
+        return existing.suggestion
+    return item.suggestion if len(item.suggestion) > len(existing.suggestion) else existing.suggestion
+
+
+def _pick_better_fixed_code(existing: Finding, item: Finding) -> str | None:
+    if _has_source(item.source, "llm") and item.fixed_code:
+        return item.fixed_code
+    if _has_source(existing.source, "llm") and existing.fixed_code:
+        return existing.fixed_code
+    return existing.fixed_code or item.fixed_code
+
+
+def _description_specificity_score(finding: Finding) -> tuple[int, int, int]:
+    is_boilerplate = 1 if _BOILERPLATE_DESC_RE.match(finding.description.strip()) else 0
+    has_identifier = 1 if _IDENTIFIER_RE.search(finding.description) else 0
+    is_llm = 1 if _has_source(finding.source, "llm") else 0
+    return (1 - is_boilerplate, has_identifier, is_llm * 1000 + len(finding.description))
+
+
+def _pick_better_description(existing: Finding, item: Finding) -> str:
+    return (
+        item.description
+        if _description_specificity_score(item) > _description_specificity_score(existing)
+        else existing.description
+    )
 
 
 def merge_finding_sources(src_a: str, src_b: str) -> FindingSource:
@@ -52,28 +114,28 @@ def merge_duplicate_findings(findings: list[Finding]) -> tuple[list[Finding], in
             if SEVERITY_ORDER[item.severity] < SEVERITY_ORDER[existing.severity]
             else existing.severity
         )
-        better_desc = (
-            item.description
-            if len(item.description) > len(existing.description)
-            else existing.description
+        existing_has_static = _has_source(existing.source, "ruff") or _has_source(
+            existing.source, "bandit"
         )
-        existing_has_static = any(
-            s in existing.source.split("+") for s in ("ruff", "bandit")
+        item_has_static = _has_source(item.source, "ruff") or _has_source(
+            item.source, "bandit"
         )
-        better_title = (
-            existing.title
-            if existing_has_static
-            else (item.title if len(item.title) > len(existing.title) else existing.title)
-        )
+        if existing_has_static:
+            better_title = existing.title
+        elif item_has_static:
+            better_title = item.title
+        else:
+            better_title = (
+                item.title if len(item.title) > len(existing.title) else existing.title
+            )
+
         merged[matched_idx] = existing.model_copy(
             update={
                 "severity": best_severity,
                 "title": better_title,
-                "description": better_desc,
-                "suggestion": item.suggestion
-                if len(item.suggestion) > len(existing.suggestion)
-                else existing.suggestion,
-                "fixed_code": existing.fixed_code or item.fixed_code,
+                "description": _pick_better_description(existing, item),
+                "suggestion": _pick_better_suggestion(existing, item),
+                "fixed_code": _pick_better_fixed_code(existing, item),
                 "source": merge_finding_sources(existing.source, item.source),
             }
         )
