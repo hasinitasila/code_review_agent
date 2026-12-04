@@ -1,0 +1,79 @@
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field, field_validator
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+ENV_FILE = BACKEND_DIR / ".env"
+
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+class Settings(BaseModel):
+    """Application settings loaded from backend/.env and environment variables."""
+
+    app_name: str = "Code Review Agent"
+    frontend_origin: str = "http://localhost:5173"
+    llm_provider: Literal["gemini", "mock"] = "mock"
+    gemini_api_key: str = ""
+    gemini_model: str = DEFAULT_GEMINI_MODEL
+    llm_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    max_code_chars: int = Field(default=20000, ge=100, le=500000)
+
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def normalize_provider(cls, value: object) -> str:
+        if not isinstance(value, str):
+            return "mock"
+        cleaned = value.strip().lower()
+        return cleaned if cleaned in ("gemini", "mock") else "mock"
+
+    @field_validator("gemini_api_key", mode="before")
+    @classmethod
+    def strip_key(cls, value: object) -> str:
+        return value.strip() if isinstance(value, str) else ""
+
+    @field_validator("gemini_model", mode="before")
+    @classmethod
+    def default_model_if_empty(cls, value: object) -> str:
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return DEFAULT_GEMINI_MODEL
+
+    @property
+    def key_configured(self) -> bool:
+        """Return True when a non-empty Gemini API key is present."""
+        return bool(self.gemini_api_key)
+
+    @property
+    def mock_mode(self) -> bool:
+        """Use mock mode when configured as mock or when Gemini lacks a key."""
+        return self.llm_provider == "mock" or not self.key_configured
+
+    @property
+    def effective_provider(self) -> Literal["gemini", "mock"]:
+        """Return the provider that will actually serve requests."""
+        return "mock" if self.mock_mode else "gemini"
+
+
+def load_settings() -> Settings:
+    """Load settings from backend/.env without failing if a key is missing."""
+    load_dotenv(dotenv_path=ENV_FILE, override=False)
+    return Settings(
+        app_name=os.getenv("APP_NAME", "Code Review Agent"),
+        frontend_origin=os.getenv("FRONTEND_ORIGIN", "http://localhost:5173"),
+        llm_provider=os.getenv("LLM_PROVIDER", "mock"),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
+        gemini_model=os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
+        llm_timeout_seconds=int(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
+        max_code_chars=int(os.getenv("MAX_CODE_CHARS", "20000")),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    return load_settings()

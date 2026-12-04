@@ -5,28 +5,42 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 function App() {
   const [status, setStatus] = useState('checking')
+  const [llmMode, setLlmMode] = useState(null)
 
   useEffect(() => {
     let cancelled = false
 
-    async function checkHealth() {
+    async function loadStatus() {
       try {
-        const res = await fetch(`${API_BASE_URL}/health`)
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`)
+        const healthRes = await fetch(`${API_BASE_URL}/health`)
+        if (!healthRes.ok) {
+          throw new Error(`HTTP ${healthRes.status}`)
         }
-        const data = await res.json()
+        const healthData = await healthRes.json()
+        const isConnected = healthData?.status === 'ok'
+
         if (!cancelled) {
-          setStatus(data?.status === 'ok' ? 'connected' : 'disconnected')
+          setStatus(isConnected ? 'connected' : 'disconnected')
+        }
+
+        if (isConnected) {
+          const configRes = await fetch(`${API_BASE_URL}/config/status`)
+          if (configRes.ok) {
+            const configData = await configRes.json()
+            if (!cancelled) {
+              setLlmMode(configData.mock_mode ? 'mock' : 'live')
+            }
+          }
         }
       } catch {
         if (!cancelled) {
           setStatus('disconnected')
+          setLlmMode(null)
         }
       }
     }
 
-    checkHealth()
+    loadStatus()
     return () => {
       cancelled = true
     }
@@ -38,6 +52,13 @@ function App() {
     disconnected: { className: 'badge-disconnected', label: 'Backend disconnected' },
   }[status]
 
+  const modeBadgeConfig =
+    llmMode === 'mock'
+      ? { className: 'badge-mock', label: 'Mock mode' }
+      : llmMode === 'live'
+        ? { className: 'badge-connected', label: 'Gemini live' }
+        : null
+
   return (
     <main className="page">
       <section className="card">
@@ -45,14 +66,22 @@ function App() {
         <h1 className="title">Code Review Agent</h1>
         <p className="subtitle">
           Multi-agent code reviewer with static analysis tools and live reasoning traces.
-          Step 1 scaffold is ready.
+          Backend core and LLM client layer are ready.
         </p>
         <div className="status-row">
           <span className="status-label">API Status</span>
-          <span className={`badge ${badgeConfig.className}`}>
-            <span className="badge-dot" aria-hidden="true" />
-            {badgeConfig.label}
-          </span>
+          <div className="badges-group">
+            <span className={`badge ${badgeConfig.className}`}>
+              <span className="badge-dot" aria-hidden="true" />
+              {badgeConfig.label}
+            </span>
+            {modeBadgeConfig && (
+              <span className={`badge ${modeBadgeConfig.className}`}>
+                <span className="badge-dot" aria-hidden="true" />
+                {modeBadgeConfig.label}
+              </span>
+            )}
+          </div>
         </div>
       </section>
     </main>

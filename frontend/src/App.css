@@ -8,7 +8,7 @@
 
 .card {
   width: 100%;
-  max-width: 520px;
+  max-width: 540px;
   background-color: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 16px;
@@ -45,6 +45,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 1rem;
   padding-top: 1.25rem;
   border-top: 1px solid #f1f5f9;
 }
@@ -53,6 +54,14 @@
   font-size: 0.875rem;
   font-weight: 500;
   color: #64748b;
+}
+
+.badges-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 .badge {
@@ -96,4 +105,13 @@
 
 .badge-checking .badge-dot {
   background-color: #94a3b8;
+}
+
+.badge-mock {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.badge-mock .badge-dot {
+  background-color: #d97706;
 }
