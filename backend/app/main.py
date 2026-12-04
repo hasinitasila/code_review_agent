@@ -1,6 +1,7 @@
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent import run_review_with_trace
 from app.config import get_settings
 from app.llm import LLMError, get_llm_client
 from app.schemas import (
@@ -8,6 +9,7 @@ from app.schemas import (
     Finding,
     LLMTestRequest,
     LLMTestResponse,
+    ReviewApiResponse,
     ReviewRequest,
     ToolsAnalyzeResponse,
 )
@@ -140,3 +142,17 @@ def analyze_with_tools(request: ReviewRequest) -> ToolsAnalyzeResponse:
         metrics=metrics,
         chunks_count=len(chunks),
     )
+
+
+@app.post("/review", response_model=ReviewApiResponse)
+def review_code(request: ReviewRequest) -> ReviewApiResponse:
+    """Run the full multi-agent code review pipeline and return result plus event trace."""
+    cfg = get_settings()
+    try:
+        result, trace = run_review_with_trace(request, settings=cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    return ReviewApiResponse(**result.model_dump(), trace=trace)

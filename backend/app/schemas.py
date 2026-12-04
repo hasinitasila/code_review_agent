@@ -1,6 +1,8 @@
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
+
+from app.agent.events import AgentEvent
 
 Category = Literal["bug", "security", "performance", "style"]
 Severity = Literal["critical", "high", "medium", "low", "info"]
@@ -33,12 +35,16 @@ class Finding(BaseModel):
 
 
 class ReviewResult(BaseModel):
-    """Aggregated review output containing findings, summary, and counts."""
+    """Aggregated review output containing findings, summary, counts, and budget metadata."""
 
     findings: list[Finding] = Field(default_factory=list)
     summary: str
     counts_by_severity: dict[str, int] = Field(default_factory=dict)
     counts_by_category: dict[str, int] = Field(default_factory=dict)
+    llm_calls_used: int = 0
+    tools_called: list[str] = Field(default_factory=list)
+    duration_ms: int = 0
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ConfigStatusResponse(BaseModel):
@@ -72,5 +78,11 @@ class ToolsAnalyzeResponse(BaseModel):
     """Static-analysis-only response from /tools/analyze."""
 
     findings: list[Finding] = Field(default_factory=list)
-    metrics: dict[str, object] = Field(default_factory=dict)
+    metrics: dict[str, Any] = Field(default_factory=dict)
     chunks_count: int
+
+
+class ReviewApiResponse(ReviewResult):
+    """Non-streaming /review response containing final ReviewResult fields plus trace events."""
+
+    trace: list[AgentEvent] = Field(default_factory=list)

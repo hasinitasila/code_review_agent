@@ -23,6 +23,12 @@ class Settings(BaseModel):
     llm_timeout_seconds: int = Field(default=30, ge=1, le=300)
     max_code_chars: int = Field(default=20000, ge=100, le=500000)
 
+    # Agent budget & safety limits
+    max_llm_calls_per_review: int = Field(default=10, ge=1, le=50)
+    max_chunks_reviewed: int = Field(default=6, ge=1, le=30)
+    agent_timeout_seconds: int = Field(default=30, ge=5, le=180)
+    review_timeout_seconds: int = Field(default=90, ge=10, le=600)
+
     @field_validator("llm_provider", mode="before")
     @classmethod
     def normalize_provider(cls, value: object) -> str:
@@ -70,6 +76,10 @@ def load_settings() -> Settings:
         gemini_model=os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
         llm_timeout_seconds=int(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
         max_code_chars=int(os.getenv("MAX_CODE_CHARS", "20000")),
+        max_llm_calls_per_review=int(os.getenv("MAX_LLM_CALLS_PER_REVIEW", "10")),
+        max_chunks_reviewed=int(os.getenv("MAX_CHUNKS_REVIEWED", "6")),
+        agent_timeout_seconds=int(os.getenv("AGENT_TIMEOUT_SECONDS", "30")),
+        review_timeout_seconds=int(os.getenv("REVIEW_TIMEOUT_SECONDS", "90")),
     )
 
 
