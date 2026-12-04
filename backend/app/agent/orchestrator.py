@@ -1,3 +1,4 @@
+import threading
 import time
 from typing import Any, Iterator
 
@@ -60,6 +61,7 @@ def run_review(
     request: ReviewRequest,
     llm_client: LLMClient | None = None,
     settings: Settings | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Iterator[AgentEvent]:
     """Execute the full agentic code review pipeline and yield AgentEvent steps."""
     cfg = settings or get_settings()
@@ -69,6 +71,7 @@ def run_review(
         max_llm_calls=cfg.max_llm_calls_per_review,
         agent_timeout_seconds=cfg.agent_timeout_seconds,
         review_timeout_seconds=cfg.review_timeout_seconds,
+        cancel_event=cancel_event,
     )
 
     yield make_event(
@@ -122,6 +125,8 @@ def run_review(
     total_lines = max(1, len(target_code.splitlines()))
 
     # Stage b) Observe using deterministic tools
+    if state.is_cancelled():
+        return
     call_evt, res_evt, metrics_res = _emit_tool(
         "orchestrator",
         "get_code_metrics",
@@ -185,6 +190,8 @@ def run_review(
         static_findings.append(item)
 
     # Stage c) Plan (LLM call 1)
+    if state.is_cancelled():
+        return
     plan: ReviewPlan
     if state.budget_exhausted() or state.review_timed_out():
         reason = "Budget or timeout reached before planning; running fallback specialists."
@@ -246,6 +253,8 @@ def run_review(
     # Stage d) Specialists
     llm_findings: list[Finding] = []
     for category in selected_specialists:
+        if state.is_cancelled():
+            return
         if state.budget_exhausted():
             warn_msg = (
                 f"LLM call budget ({state.max_llm_calls}) reached; stopping specialist execution early."
@@ -280,6 +289,8 @@ def run_review(
         yield make_event("warning", "orchestrator", warn_msg)
 
     # Stage e) Verifier
+    if state.is_cancelled():
+        return
     all_candidates = [*static_findings, *llm_findings]
     verified_findings: list[Finding] = []
     summary_holder: list[str] = []

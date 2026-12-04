@@ -28,6 +28,7 @@ class Settings(BaseModel):
     max_chunks_reviewed: int = Field(default=6, ge=1, le=30)
     agent_timeout_seconds: int = Field(default=30, ge=5, le=180)
     review_timeout_seconds: int = Field(default=90, ge=10, le=600)
+    review_cooldown_seconds: float = Field(default=3.0, ge=0.0, le=60.0)
 
     @field_validator("llm_provider", mode="before")
     @classmethod
@@ -80,6 +81,7 @@ def load_settings() -> Settings:
         max_chunks_reviewed=int(os.getenv("MAX_CHUNKS_REVIEWED", "6")),
         agent_timeout_seconds=int(os.getenv("AGENT_TIMEOUT_SECONDS", "30")),
         review_timeout_seconds=int(os.getenv("REVIEW_TIMEOUT_SECONDS", "90")),
+        review_cooldown_seconds=float(os.getenv("REVIEW_COOLDOWN_SECONDS", "3")),
     )
 
 

@@ -156,6 +156,9 @@ def run_verifier(
     result_findings: list[Finding] = list(candidate_findings)
     summary_text = ""
 
+    if state.is_cancelled():
+        return
+
     if not candidate_findings:
         summary_text = (
             f"Reviewed {filename} ({total_lines} lines) with static analysis and specialist agents. "

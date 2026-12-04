@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
+import threading
 import time
+from typing import Optional
 
 
 @dataclass
@@ -10,6 +12,7 @@ class ReviewRunState:
     max_llm_calls: int
     agent_timeout_seconds: int
     review_timeout_seconds: int
+    cancel_event: Optional[threading.Event] = None
     llm_calls_used: int = 0
     tools_called: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -18,6 +21,9 @@ class ReviewRunState:
 
     def elapsed_seconds(self) -> float:
         return time.monotonic() - self.start_time
+
+    def is_cancelled(self) -> bool:
+        return bool(self.cancel_event is not None and self.cancel_event.is_set())
 
     def budget_exhausted(self) -> bool:
         return self.llm_calls_used >= self.max_llm_calls

@@ -41,6 +41,9 @@ def run_specialist(
     max_turns = MAX_TOOL_CALLS_PER_SPECIALIST + 1
 
     for turn_idx in range(max_turns):
+        if state.is_cancelled():
+            return
+
         if state.review_timed_out():
             msg = f"Review timeout ({state.review_timeout_seconds}s) reached during {agent_name}."
             state.warnings.append(msg)
@@ -76,7 +79,7 @@ def run_specialist(
 
         # Validate with Pydantic and retry once on malformed response or disallowed action
         for attempt in range(2):
-            if state.budget_exhausted():
+            if state.is_cancelled() or state.budget_exhausted():
                 break
             state.llm_calls_used += 1
             state.llm_attempts += 1

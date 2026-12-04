@@ -1,9 +1,18 @@
-from fastapi import Body, FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+import asyncio
+import contextlib
+import json
+import threading
+from typing import Any, AsyncIterator
 
-from app.agent import run_review_with_trace
-from app.config import get_settings
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+
+from app.agent import AgentEvent, make_event, run_review, run_review_with_trace
+from app.config import Settings, get_settings
 from app.llm import LLMError, get_llm_client
+from app.review_guard import ReviewBusyError, review_guard
+from app.samples_catalog import get_sample, list_samples
 from app.schemas import (
     ConfigStatusResponse,
     Finding,
@@ -11,6 +20,8 @@ from app.schemas import (
     LLMTestResponse,
     ReviewApiResponse,
     ReviewRequest,
+    SampleDetail,
+    SampleSummary,
     ToolsAnalyzeResponse,
 )
 from app.tools import (
@@ -20,6 +31,8 @@ from app.tools import (
     run_bandit,
     run_ruff,
 )
+
+HEARTBEAT_INTERVAL_SECONDS = 10.0
 
 settings = get_settings()
 
@@ -144,15 +157,140 @@ def analyze_with_tools(request: ReviewRequest) -> ToolsAnalyzeResponse:
     )
 
 
+def _validate_review_request(request: ReviewRequest, cfg: Settings) -> None:
+    if not request.code.strip():
+        raise HTTPException(status_code=400, detail="Code input cannot be empty.")
+    if len(request.code) > cfg.max_code_chars:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Input exceeds MAX_CODE_CHARS limit "
+                f"({len(request.code)} > {cfg.max_code_chars} characters)."
+            ),
+        )
+
+
+def _format_sse(event_name: str, payload_json: str) -> str:
+    return f"event: {event_name}\ndata: {payload_json}\n\n"
+
+
 @app.post("/review", response_model=ReviewApiResponse)
 def review_code(request: ReviewRequest) -> ReviewApiResponse:
     """Run the full multi-agent code review pipeline and return result plus event trace."""
     cfg = get_settings()
+    _validate_review_request(request, cfg)
+
+    try:
+        review_guard.acquire(cfg.review_cooldown_seconds)
+    except ReviewBusyError as exc:
+        raise HTTPException(status_code=429, detail=exc.message) from exc
+
     try:
         result, trace = run_review_with_trace(request, settings=cfg)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LLMError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    finally:
+        review_guard.release()
 
     return ReviewApiResponse(**result.model_dump(), trace=trace)
+
+
+@app.post("/review/stream")
+async def review_code_stream(
+    request: ReviewRequest,
+    raw_request: Request,
+) -> StreamingResponse:
+    """Stream live AgentEvent updates over Server-Sent Events followed by the final 'result' event."""
+    cfg = get_settings()
+    _validate_review_request(request, cfg)
+
+    try:
+        review_guard.acquire(cfg.review_cooldown_seconds)
+    except ReviewBusyError as exc:
+        raise HTTPException(status_code=429, detail=exc.message) from exc
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+    cancel_event = threading.Event()
+
+    def _safe_enqueue(item: tuple[str, Any]) -> None:
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+
+    def _worker() -> None:
+        try:
+            for event in run_review(request, settings=cfg, cancel_event=cancel_event):
+                if cancel_event.is_set():
+                    break
+                _safe_enqueue(("event", event))
+        except Exception as exc:
+            _safe_enqueue(("error", f"Review pipeline failed: {exc}"))
+        finally:
+            review_guard.release()
+            _safe_enqueue(("eof", None))
+
+    worker_thread = threading.Thread(target=_worker, daemon=True)
+    worker_thread.start()
+
+    async def event_generator() -> AsyncIterator[str]:
+        try:
+            while True:
+                if await raw_request.is_disconnected():
+                    cancel_event.set()
+                    break
+
+                try:
+                    kind, payload = await asyncio.wait_for(
+                        queue.get(),
+                        timeout=HEARTBEAT_INTERVAL_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    if await raw_request.is_disconnected():
+                        cancel_event.set()
+                        break
+                    yield ": ping\n\n"
+                    continue
+
+                if kind == "eof":
+                    break
+
+                if kind == "error":
+                    err_evt: AgentEvent = make_event("error", "orchestrator", str(payload))
+                    yield _format_sse("error", err_evt.model_dump_json())
+                    break
+
+                evt: AgentEvent = payload
+                yield _format_sse(evt.type, evt.model_dump_json())
+
+                if evt.type == "done" and evt.data is not None:
+                    yield _format_sse("result", json.dumps(evt.data))
+        finally:
+            cancel_event.set()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/samples", response_model=list[SampleSummary])
+def get_samples() -> list[SampleSummary]:
+    """List available demo code/diff samples."""
+    return list_samples()
+
+
+@app.get("/samples/{sample_id:path}", response_model=SampleDetail)
+def get_sample_by_id(sample_id: str) -> SampleDetail:
+    """Return metadata and content for a single demo sample."""
+    try:
+        return get_sample(sample_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

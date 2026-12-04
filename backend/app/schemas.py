@@ -86,3 +86,20 @@ class ReviewApiResponse(ReviewResult):
     """Non-streaming /review response containing final ReviewResult fields plus trace events."""
 
     trace: list[AgentEvent] = Field(default_factory=list)
+
+
+class SampleSummary(BaseModel):
+    """Metadata describing a demo sample in backend/samples/."""
+
+    id: str
+    display_name: str
+    filename: str
+    language: str
+    mode: ReviewMode
+    description: str
+
+
+class SampleDetail(SampleSummary):
+    """Demo sample metadata together with its source content."""
+
+    content: str
