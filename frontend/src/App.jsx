@@ -1,16 +1,54 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import './App.css'
+import { AgentTraceTab } from './components/AgentTraceTab'
+import { CodeInputPanel } from './components/CodeInputPanel'
+import { FindingsTab } from './components/FindingsTab'
+import { Header } from './components/Header'
+import { AVAILABLE_FIXTURES } from './fixtures'
+import { initialReviewState, reviewReducer } from './lib/reviewReducer'
+import { parseSseText } from './lib/sseParser'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const DEFAULT_MAX_CODE_CHARS = 20000
+const REPLAY_INTERVAL_MS = 110
 
 function App() {
-  const [status, setStatus] = useState('checking')
+  const [backendStatus, setBackendStatus] = useState('checking')
   const [llmMode, setLlmMode] = useState(null)
+  const [modelName, setModelName] = useState('')
+  const [maxCodeChars, setMaxCodeChars] = useState(DEFAULT_MAX_CODE_CHARS)
+
+  const [samples, setSamples] = useState([])
+  const [samplesLoading, setSamplesLoading] = useState(true)
+  const [samplesError, setSamplesError] = useState(null)
+  const [selectedSampleId, setSelectedSampleId] = useState('')
+  const [sampleContentLoading, setSampleContentLoading] = useState(false)
+
+  const [code, setCode] = useState('')
+  const [filename, setFilename] = useState('snippet.py')
+  const [language, setLanguage] = useState('python')
+  const [mode, setMode] = useState('code')
+  const [highlightedRange, setHighlightedRange] = useState(null)
+  const [runNotice, setRunNotice] = useState('')
+
+  const [activeTab, setActiveTab] = useState('trace')
+  const [selectedFixtureId, setSelectedFixtureId] = useState(
+    AVAILABLE_FIXTURES[0]?.id || '',
+  )
+  const [reviewState, dispatch] = useReducer(reviewReducer, initialReviewState)
+  const replayTimerRef = useRef(null)
+
+  function stopReplayTimer() {
+    if (replayTimerRef.current !== null) {
+      clearTimeout(replayTimerRef.current)
+      replayTimerRef.current = null
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
 
-    async function loadStatus() {
+    async function loadInitialData() {
       try {
         const healthRes = await fetch(`${API_BASE_URL}/health`)
         if (!healthRes.ok) {
@@ -18,73 +56,278 @@ function App() {
         }
         const healthData = await healthRes.json()
         const isConnected = healthData?.status === 'ok'
-
         if (!cancelled) {
-          setStatus(isConnected ? 'connected' : 'disconnected')
+          setBackendStatus(isConnected ? 'connected' : 'disconnected')
         }
 
         if (isConnected) {
-          const configRes = await fetch(`${API_BASE_URL}/config/status`)
-          if (configRes.ok) {
-            const configData = await configRes.json()
-            if (!cancelled) {
-              setLlmMode(configData.mock_mode ? 'mock' : 'live')
+          const [configRes, samplesRes] = await Promise.all([
+            fetch(`${API_BASE_URL}/config/status`),
+            fetch(`${API_BASE_URL}/samples`),
+          ])
+
+          if (configRes.ok && !cancelled) {
+            const cfg = await configRes.json()
+            setLlmMode(cfg.mock_mode ? 'mock' : 'live')
+            setModelName(cfg.model || '')
+            if (typeof cfg.max_code_chars === 'number') {
+              setMaxCodeChars(cfg.max_code_chars)
             }
           }
+
+          if (samplesRes.ok && !cancelled) {
+            const list = await samplesRes.json()
+            setSamples(Array.isArray(list) ? list : [])
+            setSamplesError(null)
+          } else if (!cancelled) {
+            setSamplesError('Could not load demo samples from the backend.')
+          }
+        } else if (!cancelled) {
+          setSamplesError('Backend is disconnected; demo samples unavailable.')
         }
       } catch {
         if (!cancelled) {
-          setStatus('disconnected')
+          setBackendStatus('disconnected')
           setLlmMode(null)
+          setSamplesError('Could not connect to backend to load samples.')
+        }
+      } finally {
+        if (!cancelled) {
+          setSamplesLoading(false)
         }
       }
     }
 
-    loadStatus()
+    loadInitialData()
     return () => {
       cancelled = true
+      stopReplayTimer()
     }
   }, [])
 
-  const badgeConfig = {
-    checking: { className: 'badge-checking', label: 'Checking backend...' },
-    connected: { className: 'badge-connected', label: 'Backend connected' },
-    disconnected: { className: 'badge-disconnected', label: 'Backend disconnected' },
-  }[status]
+  async function handleSelectSample(sampleId) {
+    setSelectedSampleId(sampleId)
+    setHighlightedRange(null)
+    setRunNotice('')
+    if (!sampleId) {
+      return
+    }
 
-  const modeBadgeConfig =
-    llmMode === 'mock'
-      ? { className: 'badge-mock', label: 'Mock mode' }
-      : llmMode === 'live'
-        ? { className: 'badge-connected', label: 'Gemini live' }
-        : null
+    setSampleContentLoading(true)
+    setSamplesError(null)
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/samples/${encodeURIComponent(sampleId)}`,
+      )
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`)
+      }
+      const detail = await res.json()
+      setCode(detail.content || '')
+      setFilename(detail.filename || 'snippet.py')
+      setLanguage(detail.language || 'python')
+      setMode(detail.mode === 'diff' ? 'diff' : 'code')
+    } catch {
+      setSamplesError(`Failed to load sample "${sampleId}".`)
+    } finally {
+      setSampleContentLoading(false)
+    }
+  }
+
+  function handleClear() {
+    stopReplayTimer()
+    setSelectedSampleId('')
+    setCode('')
+    setFilename('snippet.py')
+    setLanguage('python')
+    setMode('code')
+    setHighlightedRange(null)
+    setRunNotice('')
+    dispatch({ type: 'RESET' })
+  }
+
+  function handleRunReviewClick() {
+    setRunNotice(
+      'Live review is connected in Step 7. Use "Load demo result" on the right to replay a recorded review.',
+    )
+  }
+
+  function handleLoadDemoResult() {
+    const fixture = AVAILABLE_FIXTURES.find((f) => f.id === selectedFixtureId)
+    if (!fixture) {
+      return
+    }
+
+    stopReplayTimer()
+    setHighlightedRange(null)
+    setRunNotice('')
+    setActiveTab('trace')
+
+    const parsedEvents = parseSseText(fixture.rawText)
+    dispatch({
+      type: 'REPLAY_START',
+      sourceLabel: 'Demo replay (recorded)',
+    })
+
+    let idx = 0
+    function stepNext() {
+      if (idx >= parsedEvents.length) {
+        replayTimerRef.current = null
+        return
+      }
+      const evt = parsedEvents[idx]
+      idx += 1
+      dispatch({ type: evt.event, payload: evt.data })
+      replayTimerRef.current = setTimeout(stepNext, REPLAY_INTERVAL_MS)
+    }
+
+    replayTimerRef.current = setTimeout(stepNext, 40)
+  }
+
+  function handleJumpToLines(lineStart, lineEnd) {
+    if (!lineStart) {
+      return
+    }
+    setHighlightedRange({
+      start: lineStart,
+      end: lineEnd || lineStart,
+    })
+  }
+
+  const findingsCount =
+    reviewState.result?.findings?.length ?? reviewState.liveFindings.length
 
   return (
-    <main className="page">
-      <section className="card">
-        <span className="eyebrow">Agentic AI Prototype</span>
-        <h1 className="title">Code Review Agent</h1>
-        <p className="subtitle">
-          Multi-agent code reviewer with static analysis tools and live reasoning traces.
-          Backend core and LLM client layer are ready.
-        </p>
-        <div className="status-row">
-          <span className="status-label">API Status</span>
-          <div className="badges-group">
-            <span className={`badge ${badgeConfig.className}`}>
-              <span className="badge-dot" aria-hidden="true" />
-              {badgeConfig.label}
-            </span>
-            {modeBadgeConfig && (
-              <span className={`badge ${modeBadgeConfig.className}`}>
-                <span className="badge-dot" aria-hidden="true" />
-                {modeBadgeConfig.label}
-              </span>
+    <div className="app-shell">
+      <Header
+        backendStatus={backendStatus}
+        llmMode={llmMode}
+        modelName={modelName}
+      />
+
+      <main className="workspace-grid">
+        <CodeInputPanel
+          code={code}
+          onCodeChange={(next) => {
+            setCode(next)
+            setHighlightedRange(null)
+          }}
+          filename={filename}
+          onFilenameChange={setFilename}
+          language={language}
+          onLanguageChange={setLanguage}
+          mode={mode}
+          onModeChange={setMode}
+          maxCodeChars={maxCodeChars}
+          samples={samples}
+          selectedSampleId={selectedSampleId}
+          onSelectSample={handleSelectSample}
+          samplesLoading={samplesLoading}
+          samplesError={samplesError}
+          sampleContentLoading={sampleContentLoading}
+          highlightedRange={highlightedRange}
+          onClear={handleClear}
+          onRunReviewClick={handleRunReviewClick}
+          runNotice={runNotice}
+        />
+
+        <section className="panel results-panel" aria-label="Review results">
+          <div className="results-toolbar">
+            <div className="tabs-bar" role="tablist" aria-label="Result views">
+              <button
+                type="button"
+                role="tab"
+                id="tab-trace"
+                aria-selected={activeTab === 'trace'}
+                aria-controls="panel-trace"
+                className={`tab-btn ${activeTab === 'trace' ? 'active' : ''}`}
+                onClick={() => setActiveTab('trace')}
+              >
+                Agent trace
+                {reviewState.events.length > 0 && (
+                  <span className="tab-count">{reviewState.events.length}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-findings"
+                aria-selected={activeTab === 'findings'}
+                aria-controls="panel-findings"
+                className={`tab-btn ${activeTab === 'findings' ? 'active' : ''}`}
+                onClick={() => setActiveTab('findings')}
+              >
+                Findings
+                {findingsCount > 0 && (
+                  <span className="tab-count">{findingsCount}</span>
+                )}
+              </button>
+            </div>
+
+            {AVAILABLE_FIXTURES.length > 0 && (
+              <div className="demo-controls">
+                <select
+                  className="select-input demo-select"
+                  aria-label="Demo fixture"
+                  value={selectedFixtureId}
+                  onChange={(e) => setSelectedFixtureId(e.target.value)}
+                >
+                  {AVAILABLE_FIXTURES.map((fixture) => (
+                    <option key={fixture.id} value={fixture.id}>
+                      {fixture.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-secondary btn-compact"
+                  onClick={handleLoadDemoResult}
+                >
+                  Load demo result
+                </button>
+              </div>
             )}
           </div>
-        </div>
-      </section>
-    </main>
+
+          {reviewState.status !== 'idle' && reviewState.sourceLabel && (
+            <div className="replay-status-bar">
+              <span className="tag tag-demo">{reviewState.sourceLabel}</span>
+              <span className="replay-status-meta">
+                {reviewState.status === 'running'
+                  ? 'Replaying events...'
+                  : reviewState.status === 'done'
+                    ? `Completed · ${reviewState.result?.llm_calls_used ?? 0} LLM calls`
+                    : 'Stopped with error'}
+              </span>
+            </div>
+          )}
+
+          <div className="results-body">
+            {activeTab === 'trace' ? (
+              <div
+                id="panel-trace"
+                role="tabpanel"
+                aria-labelledby="tab-trace"
+              >
+                <AgentTraceTab state={reviewState} />
+              </div>
+            ) : (
+              <div
+                id="panel-findings"
+                role="tabpanel"
+                aria-labelledby="tab-findings"
+              >
+                <FindingsTab
+                  state={reviewState}
+                  highlightedRange={highlightedRange}
+                  onJumpToLines={handleJumpToLines}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
+    </div>
   )
 }
 

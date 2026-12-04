@@ -1,0 +1,182 @@
+import { useState } from 'react'
+import { AGENT_GROUPS } from '../lib/reviewReducer'
+
+const EVENT_BADGE_MAP = {
+  started: { icon: '▶', label: 'start', className: 'evt-neutral' },
+  tool_call: { icon: '⚙', label: 'tool', className: 'evt-tool' },
+  tool_result: { icon: '✓', label: 'result', className: 'evt-tool' },
+  thinking: { icon: '…', label: 'thinking', className: 'evt-thinking' },
+  plan: { icon: '☰', label: 'plan', className: 'evt-plan' },
+  agent_start: { icon: '●', label: 'agent', className: 'evt-neutral' },
+  finding: { icon: '!', label: 'finding', className: 'evt-finding' },
+  verify: { icon: '✔', label: 'verify', className: 'evt-verify' },
+  agent_done: { icon: '✓', label: 'done', className: 'evt-neutral' },
+  warning: { icon: '▲', label: 'warning', className: 'evt-warning' },
+  done: { icon: '★', label: 'complete', className: 'evt-verify' },
+  error: { icon: '✕', label: 'error', className: 'evt-error' },
+}
+
+const STATUS_DISPLAY = {
+  waiting: { label: 'Waiting', className: 'agent-status-waiting' },
+  running: { label: 'Running', className: 'agent-status-running' },
+  done: { label: 'Done', className: 'agent-status-done' },
+  failed: { label: 'Failed', className: 'agent-status-failed' },
+}
+
+function formatDuration(ms) {
+  if (typeof ms !== 'number') {
+    return null
+  }
+  if (ms < 1000) {
+    return `${ms} ms`
+  }
+  return `${(ms / 1000).toFixed(2)} s`
+}
+
+export function AgentTraceTab({ state }) {
+  const [warningsExpanded, setWarningsExpanded] = useState(false)
+
+  if (state.status === 'idle') {
+    return (
+      <div className="empty-state">
+        <p className="empty-title">No agent trace yet</p>
+        <p className="empty-subtitle">
+          Choose a recorded demo from <strong>Load demo result</strong> above to
+          watch the orchestrator, planner, specialist agents, and verifier step
+          through a review.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="trace-container">
+      {state.status === 'error' && state.errorMessage && (
+        <div className="banner banner-error" role="alert">
+          <strong>Review error:</strong> {state.errorMessage}
+        </div>
+      )}
+
+      {state.warnings.length > 0 && (
+        <div className="banner banner-warning" role="region" aria-label="Review warnings">
+          <div className="banner-warning-header">
+            <span>
+              <strong>
+                {state.warnings.length} warning{state.warnings.length === 1 ? '' : 's'}
+              </strong>{' '}
+              during review
+            </span>
+            <button
+              type="button"
+              className="banner-toggle"
+              aria-expanded={warningsExpanded}
+              onClick={() => setWarningsExpanded((prev) => !prev)}
+            >
+              {warningsExpanded ? 'Hide details' : 'Show details'}
+            </button>
+          </div>
+          {warningsExpanded && (
+            <ul className="warning-list">
+              {state.warnings.map((w, idx) => (
+                <li key={w.id || idx}>
+                  <span className="warning-agent">{w.agent}:</span> {w.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {state.plan && (
+        <div className="plan-card" aria-label="Review plan">
+          <div className="plan-card-header">
+            <span className="plan-title">Execution Plan</span>
+            <span className="plan-meta">
+              {state.plan.specialists.length} specialist
+              {state.plan.specialists.length === 1 ? '' : 's'} ·{' '}
+              {state.plan.chunkIndices.length} chunk
+              {state.plan.chunkIndices.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          {state.plan.reasoning && (
+            <p className="plan-reasoning">{state.plan.reasoning}</p>
+          )}
+          <div className="plan-specialists">
+            {state.plan.specialists.map((spec) => (
+              <span key={spec} className="tag tag-accent">
+                {spec}
+              </span>
+            ))}
+          </div>
+          {state.plan.reasons.length > 0 && (
+            <ul className="plan-reasons">
+              {state.plan.reasons.map((item) => (
+                <li key={item.target}>
+                  <strong className="reason-target">{item.target}:</strong>{' '}
+                  <span>{item.reason}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="agent-timeline" role="list" aria-label="Agent timeline">
+        {AGENT_GROUPS.map((group) => {
+          const agent = state.agents[group.key]
+          const statusMeta = STATUS_DISPLAY[agent.status] || STATUS_DISPLAY.waiting
+          const formattedDuration = formatDuration(agent.durationMs)
+          const showFindingCount =
+            agent.findingCount > 0 ||
+            ['bug', 'security', 'performance', 'style'].includes(group.key)
+
+          return (
+            <div key={group.key} className="agent-card" role="listitem">
+              <div className="agent-card-header">
+                <div className="agent-title-row">
+                  <span className="agent-name">{group.label}</span>
+                  <span className={`agent-status-pill ${statusMeta.className}`}>
+                    <span className="badge-dot" aria-hidden="true" />
+                    {statusMeta.label}
+                  </span>
+                </div>
+                <div className="agent-stats">
+                  {showFindingCount && (
+                    <span className="agent-stat">
+                      {agent.findingCount} finding
+                      {agent.findingCount === 1 ? '' : 's'}
+                    </span>
+                  )}
+                  {formattedDuration && (
+                    <span className="agent-stat">{formattedDuration}</span>
+                  )}
+                </div>
+              </div>
+
+              {agent.events.length > 0 && (
+                <ul className="agent-events">
+                  {agent.events.map((evt, idx) => {
+                    const meta =
+                      EVENT_BADGE_MAP[evt.type] || EVENT_BADGE_MAP.started
+                    return (
+                      <li key={evt.id || `${group.key}-${idx}`} className="agent-event-row">
+                        <span
+                          className={`evt-badge ${meta.className}`}
+                          aria-label={meta.label}
+                          title={evt.type}
+                        >
+                          <span aria-hidden="true">{meta.icon}</span>
+                        </span>
+                        <span className="evt-message">{evt.message}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

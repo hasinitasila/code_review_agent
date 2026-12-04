@@ -5,7 +5,7 @@ This reference documents the endpoints and JSON payloads consumed by the React f
 ## Endpoints
 
 - `GET /health` -> `{"status": "ok"}`
-- `GET /config/status` -> `{provider, model, mock_mode, key_configured}`
+- `GET /config/status` -> `{provider, model, mock_mode, key_configured, max_code_chars}`
 - `POST /llm/test` -> `{ok, provider, model, mock_mode, reply}`
 - `POST /tools/analyze` -> `{findings, metrics, chunks_count}` (static analysis only)
 - `POST /review` -> `ReviewResult` + `trace` (`list[AgentEvent]`)

@@ -64,6 +64,7 @@ class ConfigStatusResponse(BaseModel):
     model: str
     mock_mode: bool
     key_configured: bool
+    max_code_chars: int = 20000
 
 
 class LLMTestRequest(BaseModel):

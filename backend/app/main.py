@@ -62,6 +62,7 @@ def config_status() -> ConfigStatusResponse:
         model="mock-reviewer-v1" if cfg.mock_mode else cfg.gemini_model,
         mock_mode=cfg.mock_mode,
         key_configured=cfg.key_configured,
+        max_code_chars=cfg.max_code_chars,
     )
 
 
