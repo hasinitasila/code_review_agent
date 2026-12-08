@@ -1,3 +1,7 @@
+import ast
+from concurrent.futures import Future, ThreadPoolExecutor
+import queue
+import re
 import threading
 import time
 from typing import Any, Callable, Iterator, Optional
@@ -15,7 +19,9 @@ from app.config import Settings, get_settings
 from app.llm.base import LLMCancelledError, LLMClient, LLMError
 from app.llm.factory import get_llm_client
 from app.schemas import Category, Finding, ReviewRequest, ReviewResult
+from app.tools.analyzers import get_analyzers_for
 from app.tools.diff_parser import rebuild_changed_code_with_context
+from app.tools.language import resolve_language
 from app.tools.registry import call_tool
 
 ALL_CATEGORIES: list[Category] = ["bug", "security", "performance", "style"]
@@ -46,6 +52,20 @@ def _emit_tool(
         duration_ms=duration_ms,
     )
     return call_evt, res_evt, result
+
+
+def _has_loop_construct(code: str, language: str) -> bool:
+    """Return True if code contains a for/while loop (AST for Python, regex fallback otherwise)."""
+    if (language or "").lower() == "python":
+        try:
+            tree = ast.parse(code)
+            return any(
+                isinstance(node, (ast.For, ast.AsyncFor, ast.While))
+                for node in ast.walk(tree)
+            )
+        except SyntaxError:
+            pass
+    return bool(re.search(r"\b(for|while)\b", code))
 
 
 def _fallback_plan(chunks: list[dict[str, Any]], reason: str) -> ReviewPlan:
@@ -96,17 +116,24 @@ def run_review(
     settings: Settings | None = None,
     cancel_event: threading.Event | None = None,
     live_event_sink: Optional[Callable[[AgentEvent], None]] = None,
+    max_llm_calls_override: Optional[int] = None,
 ) -> Iterator[AgentEvent]:
     """Execute the full agentic code review pipeline and yield AgentEvent steps."""
     cfg = settings or get_settings()
     client = llm_client or get_llm_client(cfg)
+    effective_max_calls = (
+        min(cfg.max_llm_calls_per_review, max(0, max_llm_calls_override))
+        if max_llm_calls_override is not None
+        else cfg.max_llm_calls_per_review
+    )
     state = ReviewRunState(
         start_time=time.monotonic(),
-        max_llm_calls=cfg.max_llm_calls_per_review,
+        max_llm_calls=effective_max_calls,
         agent_timeout_seconds=cfg.agent_timeout_seconds,
         review_timeout_seconds=cfg.review_timeout_seconds,
         llm_max_retries=cfg.llm_max_retries,
         llm_retry_base_seconds=cfg.llm_retry_base_seconds,
+        max_concurrent_llm_calls=cfg.specialist_concurrency,
         cancel_event=cancel_event,
         live_event_sink=live_event_sink,
     )
@@ -133,7 +160,6 @@ def run_review(
         return
 
     target_filename = request.filename or "snippet.py"
-    target_language = request.language or "python"
     target_code = request.code
 
     if request.mode == "diff":
@@ -158,6 +184,18 @@ def run_review(
             warn_msg = "No unified diff hunks detected; reviewing raw input as plain text."
             state.warnings.append(warn_msg)
             yield make_event("warning", "orchestrator", warn_msg)
+
+    target_language = resolve_language(
+        filename=target_filename,
+        code=target_code,
+        explicit_language=request.language,
+    )
+    yield make_event(
+        "thinking",
+        "orchestrator",
+        f"Detected language: {target_language} ({target_filename}).",
+        data={"detected_language": target_language},
+    )
 
     total_lines = max(1, len(target_code.splitlines()))
 
@@ -194,44 +232,88 @@ def run_review(
         yield make_event("warning", "orchestrator", warn_msg)
     chunks = all_chunks[: cfg.max_chunks_reviewed]
 
-    call_evt, res_evt, ruff_res = _emit_tool(
-        "orchestrator",
-        "run_ruff",
-        {"code": target_code, "filename": target_filename, "language": target_language},
-        state,
-    )
-    yield call_evt
-    yield res_evt
-    static_findings: list[Finding] = [
-        Finding.model_validate(item) for item in (ruff_res.get("result") or [])
-    ]
+    analyzers = get_analyzers_for(target_language, settings=cfg)
+    static_findings: list[Finding] = []
+    seen_syntax: set[tuple[int | None, str]] = set()
+    analyzer_statuses: list[dict[str, str]] = []
 
-    call_evt, res_evt, bandit_res = _emit_tool(
-        "orchestrator",
-        "run_bandit",
-        {"code": target_code, "filename": target_filename, "language": target_language},
-        state,
-    )
-    yield call_evt
-    yield res_evt
-    bandit_findings = [
-        Finding.model_validate(item) for item in (bandit_res.get("result") or [])
-    ]
-    seen_syntax = {
-        (f.line_start, f.title) for f in static_findings if f.title.startswith("SyntaxError:")
-    }
-    for item in bandit_findings:
-        if item.title.startswith("SyntaxError:") and (item.line_start, item.title) in seen_syntax:
+    for analyzer in analyzers:
+        state.record_tool(analyzer.tool_name)
+        yield make_event(
+            "tool_call",
+            "orchestrator",
+            f"Running tool {analyzer.tool_name}.",
+            data={"tool": analyzer.tool_name, "analyzer": analyzer.name},
+        )
+        t0 = time.monotonic()
+        raw_findings = analyzer.run(target_code, filename=target_filename)
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        analyzer_warnings = getattr(analyzer, "last_warnings", []) or []
+
+        if analyzer_warnings:
+            for warn_msg in analyzer_warnings:
+                state.warnings.append(warn_msg)
+                yield make_event("warning", "orchestrator", warn_msg)
+            analyzer_statuses.append(
+                {
+                    "name": analyzer.name,
+                    "status": "skipped",
+                    "reason": analyzer_warnings[0],
+                }
+            )
+            yield make_event(
+                "tool_result",
+                "orchestrator",
+                f"Tool {analyzer.tool_name} skipped: {analyzer_warnings[0]}",
+                data={
+                    "tool": analyzer.tool_name,
+                    "ok": False,
+                    "analyzer": analyzer.name,
+                    "status": "skipped",
+                    "reason": analyzer_warnings[0],
+                },
+                duration_ms=duration_ms,
+            )
             continue
-        static_findings.append(item)
+
+        analyzer_statuses.append({"name": analyzer.name, "status": "ran", "reason": ""})
+        for item in raw_findings:
+            if item.title.startswith("SyntaxError:"):
+                key = (item.line_start, item.title)
+                if key in seen_syntax:
+                    continue
+                seen_syntax.add(key)
+            static_findings.append(item)
+
+        yield make_event(
+            "tool_result",
+            "orchestrator",
+            f"Tool {analyzer.tool_name} completed ({len(raw_findings)} finding(s)).",
+            data={
+                "tool": analyzer.tool_name,
+                "ok": True,
+                "analyzer": analyzer.name,
+                "status": "ran",
+            },
+            duration_ms=duration_ms,
+        )
+
+    if not analyzers:
+        analyzer_statuses.append(
+            {
+                "name": "static",
+                "status": "skipped",
+                "reason": f"No static analyzers configured for '{target_language}'.",
+            }
+        )
 
     # Stage c) Plan (LLM call 1)
     if state.is_cancelled():
         return
     plan: ReviewPlan
-    if state.budget_exhausted() or state.review_timed_out():
+    if not state.try_reserve_llm_call():
         reason = "Budget or timeout reached before planning; running fallback specialists."
-        state.warnings.append(reason)
+        state.add_warning(reason)
         state.mark_agent_failed("planner")
         yield make_event("warning", "planner", reason)
         plan = _fallback_plan(chunks, reason)
@@ -244,8 +326,6 @@ def run_review(
             chunks=chunks,
             static_findings=[f.model_dump() for f in static_findings],
         )
-        state.llm_calls_used += 1
-        state.llm_attempts += 1
         buffered_warnings: list[AgentEvent] = []
         try:
             plan = state.call_llm_json(
@@ -258,7 +338,7 @@ def run_review(
             )
             for w_evt in buffered_warnings:
                 yield w_evt
-            state.llm_successes += 1
+            state.record_llm_success()
             if not plan.specialists:
                 raise ValueError("Planner returned an empty specialist list.")
         except LLMCancelledError:
@@ -283,6 +363,10 @@ def run_review(
     for cat in plan.specialists:
         if cat not in selected_specialists:
             selected_specialists.append(cat)
+    if "performance" not in selected_specialists and _has_loop_construct(
+        target_code, target_language
+    ):
+        selected_specialists.append("performance")
 
     yield make_event(
         "thinking",
@@ -301,38 +385,96 @@ def run_review(
         },
     )
 
-    # Stage d) Specialists
+    # Stage d) Specialists (sequential when concurrency == 1, bounded pool otherwise)
     llm_findings: list[Finding] = []
-    for idx, category in enumerate(selected_specialists):
-        if state.is_cancelled():
-            return
-        if state.budget_exhausted():
-            warn_msg = (
-                f"LLM call budget ({state.max_llm_calls}) reached; stopping specialist execution early."
-            )
-            state.warnings.append(warn_msg)
-            for skipped_cat in selected_specialists[idx:]:
-                state.mark_agent_failed(skipped_cat)
-            yield make_event("warning", "orchestrator", warn_msg)
-            break
-        if state.review_timed_out():
-            warn_msg = f"Total review timeout ({state.review_timeout_seconds}s) reached; moving to verification."
-            state.warnings.append(warn_msg)
-            for skipped_cat in selected_specialists[idx:]:
-                state.mark_agent_failed(skipped_cat)
-            yield make_event("warning", "orchestrator", warn_msg)
-            break
+    if cfg.specialist_concurrency <= 1 or len(selected_specialists) <= 1:
+        for idx, category in enumerate(selected_specialists):
+            if state.is_cancelled():
+                return
+            if state.budget_exhausted():
+                warn_msg = (
+                    f"LLM call budget ({state.max_llm_calls}) reached; stopping specialist execution early."
+                )
+                state.add_warning(warn_msg)
+                for skipped_cat in selected_specialists[idx:]:
+                    state.mark_agent_failed(skipped_cat)
+                yield make_event("warning", "orchestrator", warn_msg)
+                break
+            if state.review_timed_out():
+                warn_msg = f"Total review timeout ({state.review_timeout_seconds}s) reached; moving to verification."
+                state.add_warning(warn_msg)
+                for skipped_cat in selected_specialists[idx:]:
+                    state.mark_agent_failed(skipped_cat)
+                yield make_event("warning", "orchestrator", warn_msg)
+                break
 
-        yield from run_specialist(
-            category=category,
-            filename=target_filename,
-            language=target_language,
-            chunks=selected_chunks,
-            static_findings=static_findings,
-            llm_client=client,
-            state=state,
-            collected_findings=llm_findings,
-        )
+            yield from run_specialist(
+                category=category,
+                filename=target_filename,
+                language=target_language,
+                chunks=selected_chunks,
+                static_findings=static_findings,
+                llm_client=client,
+                state=state,
+                collected_findings=llm_findings,
+            )
+    else:
+        event_queue: queue.Queue[AgentEvent] = queue.Queue()
+        findings_lock = threading.Lock()
+        stagger = max(0.0, float(cfg.specialist_stagger_seconds))
+
+        def _specialist_worker(worker_idx: int, category: Category) -> None:
+            if worker_idx > 0 and stagger > 0:
+                delay = worker_idx * stagger
+                if state.cancel_event is not None:
+                    if state.cancel_event.wait(timeout=delay):
+                        return
+                else:
+                    time.sleep(delay)
+            if state.is_cancelled() or state.review_timed_out():
+                return
+
+            local_findings: list[Finding] = []
+            try:
+                for evt in run_specialist(
+                    category=category,
+                    filename=target_filename,
+                    language=target_language,
+                    chunks=selected_chunks,
+                    static_findings=static_findings,
+                    llm_client=client,
+                    state=state,
+                    collected_findings=local_findings,
+                ):
+                    event_queue.put(evt)
+                    if state.is_cancelled():
+                        break
+            except Exception as exc:
+                state.mark_agent_failed(category)
+                warn_msg = f"{category}_specialist crashed ({exc}); continuing."
+                state.add_warning(warn_msg)
+                event_queue.put(make_event("warning", f"{category}_specialist", warn_msg))
+            finally:
+                if local_findings:
+                    with findings_lock:
+                        llm_findings.extend(local_findings)
+
+        max_workers = min(cfg.specialist_concurrency, len(selected_specialists))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures: list[Future[None]] = [
+                executor.submit(_specialist_worker, idx, cat)
+                for idx, cat in enumerate(selected_specialists)
+            ]
+            while any(not fut.done() for fut in futures):
+                if state.is_cancelled():
+                    return
+                try:
+                    evt = event_queue.get(timeout=0.05)
+                    yield evt
+                except queue.Empty:
+                    continue
+            while not event_queue.empty():
+                yield event_queue.get_nowait()
 
     llm_unavailable = state.llm_attempts > 0 and state.llm_successes == 0
     if llm_unavailable:

@@ -1,0 +1,13 @@
+{
+  "name": "codereview-eslint-tool",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Isolated ESLint + TypeScript + Security analyzer config for CodeReview Agent",
+  "dependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.18.0",
+    "@typescript-eslint/parser": "^8.18.0",
+    "eslint": "^9.17.0",
+    "eslint-plugin-security": "^3.0.1"
+  }
+}

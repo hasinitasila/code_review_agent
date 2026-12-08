@@ -19,6 +19,7 @@ class RetryRuntimeContext:
 
     cancel_event: Optional[threading.Event] = None
     on_warning: Optional[Callable[[str], None]] = None
+    on_rate_limit: Optional[Callable[[float], None]] = None
     deadline_monotonic: Optional[float] = None
     sleep_fn: Optional[Callable[[float], None]] = None
 
@@ -39,6 +40,7 @@ def retry_context(
     *,
     cancel_event: Optional[threading.Event] = None,
     on_warning: Optional[Callable[[str], None]] = None,
+    on_rate_limit: Optional[Callable[[float], None]] = None,
     deadline_monotonic: Optional[float] = None,
     sleep_fn: Optional[Callable[[float], None]] = None,
 ) -> Iterator[None]:
@@ -47,6 +49,9 @@ def retry_context(
     updated = RetryRuntimeContext(
         cancel_event=cancel_event if cancel_event is not None else current.cancel_event,
         on_warning=on_warning if on_warning is not None else current.on_warning,
+        on_rate_limit=(
+            on_rate_limit if on_rate_limit is not None else current.on_rate_limit
+        ),
         deadline_monotonic=(
             deadline_monotonic
             if deadline_monotonic is not None
@@ -162,6 +167,9 @@ def run_with_transient_retry(
                     f"{label} {reason}, retrying in {_format_wait_seconds(wait_seconds)} "
                     f"(attempt {attempt + 1} of {max_retries})"
                 )
+
+            if status_code in (429, 503) and ctx.on_rate_limit is not None:
+                ctx.on_rate_limit(wait_seconds)
 
             _sleep_or_cancel(wait_seconds, eff_cancel, eff_sleep)
 

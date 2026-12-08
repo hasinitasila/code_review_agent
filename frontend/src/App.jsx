@@ -1,368 +1,219 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import './App.css'
 import { AgentTraceTab } from './components/AgentTraceTab'
+import { BatchResultsView } from './components/BatchResultsView'
 import { CodeInputPanel } from './components/CodeInputPanel'
 import { FindingsTab } from './components/FindingsTab'
 import { Header } from './components/Header'
+import { HistoryDrawer } from './components/HistoryDrawer'
 import { HowItWorks } from './components/HowItWorks'
 import { AVAILABLE_FIXTURES } from './fixtures'
-import { initialReviewState, reviewReducer } from './lib/reviewReducer'
-import { startReviewStream, StreamHttpError } from './lib/reviewStream'
-import { parseSseText } from './lib/sseParser'
+import { useBackendStatus } from './hooks/useBackendStatus'
+import { useBatchReview } from './hooks/useBatchReview'
+import {
+  MAX_SPLIT_PERCENT,
+  MIN_SPLIT_PERCENT,
+  useLayoutPreferences,
+} from './hooks/useLayoutPreferences'
+import { useLiveReview } from './hooks/useLiveReview'
+import { useReplay } from './hooks/useReplay'
+import { useReviewHistory } from './hooks/useReviewHistory'
+import { useSamples } from './hooks/useSamples'
+import { useTheme } from './hooks/useTheme'
+import { formatElapsed } from './lib/reviewHelpers'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
-const DEFAULT_MAX_CODE_CHARS = 20000
-const MAX_REPLAY_GAP_MS = 1500
-const MIN_REPLAY_GAP_MS = 25
-
-function computeReplayDelayMs(prevEvt, nextEvt, speedMultiplier) {
-  const prevRaw = prevEvt?.data?.timestamp
-  const nextRaw = nextEvt?.data?.timestamp
-  let gap = 90
-  if (prevRaw && nextRaw) {
-    const prevMs = Date.parse(prevRaw)
-    const nextMs = Date.parse(nextRaw)
-    if (!Number.isNaN(prevMs) && !Number.isNaN(nextMs)) {
-      gap = Math.min(Math.max(nextMs - prevMs, MIN_REPLAY_GAP_MS), MAX_REPLAY_GAP_MS)
-    }
-  }
-  const speed = speedMultiplier === 2 ? 2 : 1
-  return Math.max(15, Math.round(gap / speed))
-}
-
-function parseCooldownSeconds(detail) {
-  const match = String(detail || '').match(/(\d+(?:\.\d+)?)\s*s/i)
-  if (match) {
-    return Math.max(1, Math.ceil(Number(match[1])))
-  }
-  return 3
-}
-
-function formatElapsed(ms) {
-  if (typeof ms !== 'number' || ms < 0) {
-    return '0.0s'
-  }
-  return `${(ms / 1000).toFixed(1)}s`
-}
 
 function App() {
-  const [backendStatus, setBackendStatus] = useState('checking')
-  const [llmMode, setLlmMode] = useState(null)
-  const [modelName, setModelName] = useState('')
-  const [maxCodeChars, setMaxCodeChars] = useState(DEFAULT_MAX_CODE_CHARS)
+  const { theme, toggleTheme } = useTheme()
+  const [helpOpen, setHelpOpen] = useState(false)
+  const {
+    splitPercent,
+    traceCollapsed,
+    setSplitPercent,
+    toggleTraceCollapsed,
+  } = useLayoutPreferences()
 
-  const [samples, setSamples] = useState([])
-  const [samplesLoading, setSamplesLoading] = useState(true)
-  const [samplesError, setSamplesError] = useState(null)
-  const [selectedSampleId, setSelectedSampleId] = useState('')
-  const [sampleContentLoading, setSampleContentLoading] = useState(false)
+  const workspaceRef = useRef(null)
+  const historyButtonRef = useRef(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [savedViewInfo, setSavedViewInfo] = useState(null)
 
+  const {
+    items: historyItems,
+    total: historyTotal,
+    loading: historyLoading,
+    error: historyError,
+    storeCode,
+    settingsSaving,
+    fetchReviews,
+    fetchSettings,
+    updateStoreCode,
+    loadReviewDetail,
+    deleteReview,
+    deleteAllReviews,
+  } = useReviewHistory(API_BASE_URL)
+
+  const {
+    backendStatus,
+    llmMode,
+    modelName,
+    maxCodeChars,
+    batchLimits,
+    refreshBackendStatus,
+  } = useBackendStatus(API_BASE_URL)
+  const {
+    samples,
+    samplesLoading,
+    samplesError,
+    selectedSampleId,
+    sampleContentLoading,
+    selectSample,
+    clearSelectedSample,
+  } = useSamples({ apiBaseUrl: API_BASE_URL, backendStatus })
+
+  const {
+    reviewState,
+    dispatch,
+    elapsedMs,
+    idleSeconds,
+    runSeq,
+    runError,
+    canRetry,
+    cooldownSeconds,
+    startLiveReview,
+    stopLiveReview,
+    resetReview,
+    clearRunError,
+    beginActivityTracking,
+    touchActivity,
+  } = useLiveReview(API_BASE_URL, { onStreamSuccess: refreshBackendStatus })
+
+  const {
+    batchState,
+    elapsedMs: batchElapsedMs,
+    idleSeconds: batchIdleSeconds,
+    runError: batchRunError,
+    canRetry: batchCanRetry,
+    cooldownSeconds: batchCooldownSeconds,
+    startBatchReview,
+    stopBatchReview,
+    resetBatch,
+    selectBatchFile,
+  } = useBatchReview(API_BASE_URL, { onStreamSuccess: refreshBackendStatus })
+
+  const [sourceMode, setSourceMode] = useState('single')
+  const lastBatchPayloadRef = useRef(null)
   const [code, setCode] = useState('')
   const [filename, setFilename] = useState('snippet.py')
   const [language, setLanguage] = useState('python')
   const [mode, setMode] = useState('code')
   const [highlightedRange, setHighlightedRange] = useState(null)
-
-  const [runError, setRunError] = useState('')
-  const [canRetry, setCanRetry] = useState(false)
-  const [cooldownSeconds, setCooldownSeconds] = useState(0)
-
+  const [selectedFindingId, setSelectedFindingId] = useState(null)
   const [activeTab, setActiveTab] = useState('trace')
-  const [selectedFixtureId, setSelectedFixtureId] = useState(
-    AVAILABLE_FIXTURES[0]?.id || '',
-  )
-  const [replaySpeed, setReplaySpeed] = useState(1)
-  const [reviewState, dispatch] = useReducer(reviewReducer, initialReviewState)
 
-  const [elapsedMs, setElapsedMs] = useState(0)
-  const [idleSeconds, setIdleSeconds] = useState(0)
-  const [runSeq, setRunSeq] = useState(0)
+  const isRunning = reviewState.status === 'running'
+  const isBatchRunning = batchState.status === 'running'
+  const anyRunning = isRunning || isBatchRunning
 
-  const replayTimerRef = useRef(null)
-  const abortControllerRef = useRef(null)
-  const startedAtRef = useRef(null)
-  const lastActivityRef = useRef(null)
+  const handleBeforeReplayStart = useCallback(() => {
+    setHighlightedRange(null)
+    setSelectedFindingId(null)
+    setActiveTab('trace')
+    beginActivityTracking()
+  }, [beginActivityTracking])
 
-  function stopReplayTimer() {
-    if (replayTimerRef.current !== null) {
-      clearTimeout(replayTimerRef.current)
-      replayTimerRef.current = null
-    }
-  }
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadInitialData() {
-      try {
-        const healthRes = await fetch(`${API_BASE_URL}/health`)
-        if (!healthRes.ok) {
-          throw new Error(`HTTP ${healthRes.status}`)
-        }
-        const healthData = await healthRes.json()
-        const isConnected = healthData?.status === 'ok'
-        if (!cancelled) {
-          setBackendStatus(isConnected ? 'connected' : 'disconnected')
-        }
-
-        if (isConnected) {
-          const [configRes, samplesRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/config/status`),
-            fetch(`${API_BASE_URL}/samples`),
-          ])
-
-          if (configRes.ok && !cancelled) {
-            const cfg = await configRes.json()
-            setLlmMode(cfg.mock_mode ? 'mock' : 'live')
-            setModelName(cfg.model || '')
-            if (typeof cfg.max_code_chars === 'number') {
-              setMaxCodeChars(cfg.max_code_chars)
-            }
-          }
-
-          if (samplesRes.ok && !cancelled) {
-            const list = await samplesRes.json()
-            setSamples(Array.isArray(list) ? list : [])
-            setSamplesError(null)
-          } else if (!cancelled) {
-            setSamplesError('Could not load demo samples from the backend.')
-          }
-        } else if (!cancelled) {
-          setSamplesError('Backend is disconnected; demo samples unavailable.')
-        }
-      } catch {
-        if (!cancelled) {
-          setBackendStatus('disconnected')
-          setLlmMode(null)
-          setSamplesError('Could not connect to backend to load samples.')
-        }
-      } finally {
-        if (!cancelled) {
-          setSamplesLoading(false)
-        }
-      }
-    }
-
-    loadInitialData()
-    return () => {
-      cancelled = true
-      stopReplayTimer()
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort()
-      }
-    }
-  }, [])
-
-  // Live elapsed timer & stale-activity tracker while running
-  useEffect(() => {
-    if (reviewState.status !== 'running') {
-      return undefined
-    }
-    const timer = setInterval(() => {
-      const now = Date.now()
-      if (startedAtRef.current !== null) {
-        setElapsedMs(now - startedAtRef.current)
-      }
-      if (lastActivityRef.current !== null) {
-        setIdleSeconds(Math.floor((now - lastActivityRef.current) / 1000))
-      }
-    }, 250)
-    return () => clearInterval(timer)
-  }, [reviewState.status])
-
-  // 429 cooldown countdown timer
-  useEffect(() => {
-    if (cooldownSeconds <= 0) {
-      return undefined
-    }
-    const timer = setTimeout(() => {
-      setCooldownSeconds((prev) => Math.max(0, prev - 1))
-    }, 1000)
-    return () => clearTimeout(timer)
-  }, [cooldownSeconds])
+  const {
+    selectedFixtureId,
+    setSelectedFixtureId,
+    replaySpeed,
+    setReplaySpeed,
+    startReplay,
+    stopReplay,
+  } = useReplay({
+    dispatch,
+    isRunning,
+    onBeforeStart: handleBeforeReplayStart,
+    onEventDispatched: touchActivity,
+  })
 
   async function handleSelectSample(sampleId) {
-    setSelectedSampleId(sampleId)
     setHighlightedRange(null)
-    setRunError('')
-    setCanRetry(false)
-    if (!sampleId) {
-      return
-    }
-
-    setSampleContentLoading(true)
-    setSamplesError(null)
-    try {
-      const res = await fetch(
-        `${API_BASE_URL}/samples/${encodeURIComponent(sampleId)}`,
-      )
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`)
-      }
-      const detail = await res.json()
+    setSelectedFindingId(null)
+    clearRunError()
+    const detail = await selectSample(sampleId)
+    if (detail) {
       setCode(detail.content || '')
       setFilename(detail.filename || 'snippet.py')
       setLanguage(detail.language || 'python')
       setMode(detail.mode === 'diff' ? 'diff' : 'code')
-    } catch {
-      setSamplesError(`Failed to load sample "${sampleId}".`)
-    } finally {
-      setSampleContentLoading(false)
     }
   }
 
   function handleClear() {
-    if (reviewState.status === 'running') {
+    if (isRunning) {
       return
     }
-    stopReplayTimer()
-    setSelectedSampleId('')
+    stopReplay()
+    clearSelectedSample()
     setCode('')
     setFilename('snippet.py')
     setLanguage('python')
     setMode('code')
     setHighlightedRange(null)
-    setRunError('')
-    setCanRetry(false)
-    setElapsedMs(0)
-    setIdleSeconds(0)
-    dispatch({ type: 'RESET' })
+    setSelectedFindingId(null)
+    resetReview()
   }
 
-  async function handleRunReview() {
-    if (reviewState.status === 'running') {
+  function handleRunReview() {
+    if (isRunning) {
       return
     }
-    stopReplayTimer()
+    stopReplay()
+    setSavedViewInfo(null)
     setHighlightedRange(null)
-    setRunError('')
-    setCanRetry(false)
+    setSelectedFindingId(null)
     setActiveTab('trace')
+    startLiveReview({ code, filename, language, mode })
+  }
 
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-    const now = Date.now()
-    startedAtRef.current = now
-    lastActivityRef.current = now
-    setElapsedMs(0)
-    setIdleSeconds(0)
-    setRunSeq((n) => n + 1)
+  function handleOpenHistory() {
+    setHistoryOpen(true)
+    fetchReviews()
+    fetchSettings()
+  }
 
-    dispatch({ type: 'LIVE_START', sourceLabel: 'Live stream' })
-
-    let receivedAnyEvent = false
-
+  async function handleOpenSavedReview(reviewId) {
     try {
-      await startReviewStream({
-        apiBaseUrl: API_BASE_URL,
-        request: {
-          code,
-          filename: filename.trim() || 'snippet.py',
-          language,
-          mode,
-        },
-        signal: controller.signal,
-        onActivity: () => {
-          lastActivityRef.current = Date.now()
-          setIdleSeconds(0)
-        },
-        onEvent: (evt) => {
-          receivedAnyEvent = true
-          dispatch({ type: evt.event, payload: evt.data })
-        },
+      const detail = await loadReviewDetail(reviewId)
+      stopReplay()
+      setHighlightedRange(null)
+      setSelectedFindingId(null)
+      setFilename(detail.filename || 'snippet.py')
+      setLanguage(detail.language || 'python')
+      setMode(detail.mode === 'diff' ? 'diff' : 'code')
+      setCode(detail.stored_code && detail.code ? detail.code : '')
+      setSavedViewInfo({
+        id: detail.id,
+        createdAt: detail.created_at,
+        storedCode: detail.stored_code,
       })
-      if (startedAtRef.current !== null) {
-        setElapsedMs(Date.now() - startedAtRef.current)
-      }
-    } catch (err) {
-      if (err?.name === 'AbortError' || controller.signal.aborted) {
-        dispatch({ type: 'CANCEL_REVIEW' })
-      } else if (err instanceof StreamHttpError) {
-        if (!receivedAnyEvent) {
-          dispatch({ type: 'RESET' })
-        }
-        if (err.status === 429) {
-          const waitSecs = parseCooldownSeconds(err.message)
-          setCooldownSeconds(waitSecs)
-          setRunError(
-            `${err.message} You can run again in ${waitSecs}s.`,
-          )
-        } else {
-          setRunError(err.message)
-        }
-      } else {
-        const message =
-          err?.message ||
-          'Network error or backend unreachable while running the review.'
-        setCanRetry(true)
-        if (receivedAnyEvent) {
-          dispatch({ type: 'CONNECTION_ERROR', message })
-        } else {
-          dispatch({ type: 'RESET' })
-          setRunError(
-            `Could not connect to the backend (${message}). Check that the server is running and retry.`,
-          )
-        }
-      }
-    } finally {
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null
-      }
+      dispatch({
+        type: 'LOAD_SAVED',
+        result: detail.result,
+        trace: detail.trace || [],
+        sourceLabel: 'Saved review',
+      })
+      setActiveTab('findings')
+      setHistoryOpen(false)
+    } catch {
+      // Error surfaced by drawer/loadReviewDetail
     }
   }
 
-  function handleStopReview() {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort()
-    }
-  }
-
-  function handleLoadDemoResult() {
-    if (reviewState.status === 'running') {
-      return
-    }
-    const fixture = AVAILABLE_FIXTURES.find((f) => f.id === selectedFixtureId)
-    if (!fixture) {
-      return
-    }
-
-    stopReplayTimer()
-    setHighlightedRange(null)
-    setRunError('')
-    setCanRetry(false)
-    setActiveTab('trace')
-    startedAtRef.current = Date.now()
-    lastActivityRef.current = Date.now()
-    setElapsedMs(0)
-    setIdleSeconds(0)
-    setRunSeq((n) => n + 1)
-
-    const parsedEvents = parseSseText(fixture.rawText)
-    dispatch({
-      type: 'REPLAY_START',
-      sourceLabel: 'Replay (recorded)',
-    })
-
-    let idx = 0
-    function stepNext() {
-      if (idx >= parsedEvents.length) {
-        replayTimerRef.current = null
-        return
-      }
-      const evt = parsedEvents[idx]
-      idx += 1
-      lastActivityRef.current = Date.now()
-      dispatch({ type: evt.event, payload: evt.data })
-      if (idx >= parsedEvents.length) {
-        replayTimerRef.current = null
-        return
-      }
-      const nextEvt = parsedEvents[idx]
-      const delayMs = computeReplayDelayMs(evt, nextEvt, replaySpeed)
-      replayTimerRef.current = setTimeout(stepNext, delayMs)
-    }
-
-    replayTimerRef.current = setTimeout(stepNext, 30)
+  function handleExitSavedView() {
+    setSavedViewInfo(null)
+    resetReview()
   }
 
   function handleJumpToLines(lineStart, lineEnd) {
@@ -375,10 +226,114 @@ function App() {
     })
   }
 
-  const isRunning = reviewState.status === 'running'
-  const findingsCount =
-    reviewState.result?.findings?.length ?? reviewState.liveFindings.length
+  function handleSelectFindingFromEditor(finding) {
+    if (!finding) {
+      return
+    }
+    setSelectedFindingId(finding.id || null)
+    if (finding.line_start) {
+      setHighlightedRange({
+        start: finding.line_start,
+        end: finding.line_end || finding.line_start,
+      })
+    }
+    setActiveTab('findings')
+  }
+
+  function handleResizerPointerDown(event) {
+    if (!workspaceRef.current) {
+      return
+    }
+    event.preventDefault()
+    const rect = workspaceRef.current.getBoundingClientRect()
+    if (!rect.width) {
+      return
+    }
+
+    function onMove(moveEvent) {
+      const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100
+      setSplitPercent(pct)
+    }
+
+    function onUp() {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  function handleResizerKeyDown(event) {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      setSplitPercent((prev) => prev - 2)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      setSplitPercent((prev) => prev + 2)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setSplitPercent(MIN_SPLIT_PERCENT)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setSplitPercent(MAX_SPLIT_PERCENT)
+    }
+  }
+
+  function handleRunBatch(files) {
+    if (anyRunning) {
+      return
+    }
+    stopReplay()
+    setSavedViewInfo(null)
+    setHighlightedRange(null)
+    setSelectedFindingId(null)
+    lastBatchPayloadRef.current = files
+    startBatchReview(files)
+  }
+
+  function handleRetryBatch() {
+    if (!lastBatchPayloadRef.current || anyRunning) {
+      return
+    }
+    handleRunBatch(lastBatchPayloadRef.current)
+  }
+
+  function handleSourceModeChange(nextMode) {
+    if (anyRunning) {
+      return
+    }
+    setSourceMode(nextMode)
+    setHighlightedRange(null)
+    setSelectedFindingId(null)
+  }
+
+  const activeFindings =
+    reviewState.result?.findings || reviewState.liveFindings || []
+  const findingsCount = activeFindings.length
   const totalDurationMs = reviewState.result?.duration_ms ?? elapsedMs
+
+  const isBatchMode = sourceMode !== 'single'
+  const batchReadOnly = isBatchMode && batchState.status !== 'idle'
+  const selectedBatchFile =
+    batchState.files.find((f) => f.index === batchState.selectedFileIndex) ||
+    batchState.files[0] ||
+    null
+  const editorCode = batchReadOnly ? selectedBatchFile?.content || '' : code
+  const editorFilename = batchReadOnly
+    ? selectedBatchFile?.path || 'batch-file'
+    : filename
+  const editorLanguage = batchReadOnly
+    ? selectedBatchFile?.language || 'auto'
+    : language
+  const editorMode = batchReadOnly
+    ? selectedBatchFile?.mode || 'code'
+    : mode
+  const editorFindings = batchReadOnly
+    ? selectedBatchFile?.result?.findings ||
+      selectedBatchFile?.reviewState?.liveFindings ||
+      []
+    : activeFindings
 
   return (
     <div className="app-shell">
@@ -386,23 +341,79 @@ function App() {
         backendStatus={backendStatus}
         llmMode={llmMode}
         modelName={modelName}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        helpOpen={helpOpen}
+        onToggleHelp={() => setHelpOpen((prev) => !prev)}
+        onOpenHistory={handleOpenHistory}
+        historyButtonRef={historyButtonRef}
       />
 
-      <HowItWorks />
+      <HowItWorks
+        open={helpOpen}
+        onToggle={() => setHelpOpen((prev) => !prev)}
+      />
 
-      <main className="workspace-grid">
+      {savedViewInfo && (
+        <div className="banner banner-neutral saved-view-banner" role="status">
+          <div>
+            <strong>
+              Viewing saved review from{' '}
+              {new Date(savedViewInfo.createdAt).toLocaleString()} (read-only)
+            </strong>
+            {!savedViewInfo.storedCode && (
+              <span className="saved-no-code-note">
+                {' '}
+                — Source code was not stored for this review (privacy mode).
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn-secondary btn-compact"
+            onClick={handleExitSavedView}
+          >
+            Back to live
+          </button>
+        </div>
+      )}
+
+      <main
+        ref={workspaceRef}
+        className="workspace-grid"
+        style={{ '--split-left': `${splitPercent}%` }}
+      >
         <CodeInputPanel
-          code={code}
+          sourceMode={sourceMode}
+          onSourceModeChange={handleSourceModeChange}
+          apiBaseUrl={API_BASE_URL}
+          batchLimits={batchLimits}
+          onRunBatch={handleRunBatch}
+          onStopBatch={stopBatchReview}
+          onClearBatch={() => {
+            resetBatch()
+            setHighlightedRange(null)
+            setSelectedFindingId(null)
+          }}
+          onRetryBatch={handleRetryBatch}
+          batchRunning={isBatchRunning}
+          batchReadOnly={batchReadOnly}
+          batchCooldownSeconds={batchCooldownSeconds}
+          batchRunError={batchRunError}
+          batchCanRetry={batchCanRetry}
+          code={editorCode}
           onCodeChange={(next) => {
             setCode(next)
             setHighlightedRange(null)
-            setRunError('')
+            setSelectedFindingId(null)
+            clearRunError()
           }}
-          filename={filename}
+          filename={editorFilename}
           onFilenameChange={setFilename}
-          language={language}
+          language={editorLanguage}
           onLanguageChange={setLanguage}
-          mode={mode}
+          detectedLanguage={reviewState.detectedLanguage}
+          mode={editorMode}
           onModeChange={setMode}
           maxCodeChars={maxCodeChars}
           samples={samples}
@@ -412,18 +423,54 @@ function App() {
           samplesError={samplesError}
           sampleContentLoading={sampleContentLoading}
           highlightedRange={highlightedRange}
-          isRunning={isRunning}
+          findings={editorFindings}
+          theme={theme}
+          onSelectFinding={handleSelectFindingFromEditor}
+          isRunning={anyRunning || Boolean(savedViewInfo)}
           cooldownSeconds={cooldownSeconds}
           runError={runError}
           canRetry={canRetry}
           onClear={handleClear}
           onRunReviewClick={handleRunReview}
-          onStopClick={handleStopReview}
+          onStopClick={stopLiveReview}
           onRetryClick={handleRunReview}
         />
 
+        <div
+          className="split-resizer"
+          role="separator"
+          aria-label="Resize input and results panels"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_SPLIT_PERCENT}
+          aria-valuemax={MAX_SPLIT_PERCENT}
+          aria-valuenow={splitPercent}
+          tabIndex={0}
+          onPointerDown={handleResizerPointerDown}
+          onKeyDown={handleResizerKeyDown}
+        />
+
         <section className="panel results-panel" aria-label="Review results">
-          <div className="results-toolbar">
+          {isBatchMode && batchState.status !== 'idle' ? (
+            <BatchResultsView
+              batchState={batchState}
+              apiBaseUrl={API_BASE_URL}
+              maxLlmCallsPerBatch={batchLimits?.maxLlmCallsPerBatch ?? 40}
+              elapsedMs={batchElapsedMs}
+              idleSeconds={batchIdleSeconds}
+              canRetry={batchCanRetry}
+              onSelectFile={(index) => {
+                selectBatchFile(index)
+                setHighlightedRange(null)
+                setSelectedFindingId(null)
+              }}
+              onStopBatch={stopBatchReview}
+              onRetryBatch={handleRetryBatch}
+              onJumpToLines={handleJumpToLines}
+              highlightedRange={highlightedRange}
+            />
+          ) : (
+            <>
+              <div className="results-toolbar">
             <div className="tabs-bar" role="tablist" aria-label="Result views">
               <button
                 type="button"
@@ -455,41 +502,54 @@ function App() {
               </button>
             </div>
 
-            {AVAILABLE_FIXTURES.length > 0 && (
-              <div className="demo-controls">
-                <select
-                  className="select-input demo-select"
-                  aria-label="Demo fixture"
-                  value={selectedFixtureId}
-                  disabled={isRunning}
-                  onChange={(e) => setSelectedFixtureId(e.target.value)}
-                >
-                  {AVAILABLE_FIXTURES.map((fixture) => (
-                    <option key={fixture.id} value={fixture.id}>
-                      {fixture.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="select-input speed-select"
-                  aria-label="Replay speed"
-                  value={replaySpeed}
-                  disabled={isRunning}
-                  onChange={(e) => setReplaySpeed(Number(e.target.value))}
-                >
-                  <option value={1}>1x</option>
-                  <option value={2}>2x</option>
-                </select>
+            <div className="results-toolbar-right">
+              {activeTab === 'trace' && (
                 <button
                   type="button"
                   className="btn-secondary btn-compact"
-                  disabled={isRunning}
-                  onClick={handleLoadDemoResult}
+                  aria-expanded={!traceCollapsed}
+                  onClick={toggleTraceCollapsed}
                 >
-                  Load demo result
+                  {traceCollapsed ? 'Show trace' : 'Hide trace'}
                 </button>
-              </div>
-            )}
+              )}
+
+              {AVAILABLE_FIXTURES.length > 0 && (
+                <div className="demo-controls">
+                  <select
+                    className="select-input demo-select"
+                    aria-label="Demo fixture"
+                    value={selectedFixtureId}
+                    disabled={isRunning}
+                    onChange={(e) => setSelectedFixtureId(e.target.value)}
+                  >
+                    {AVAILABLE_FIXTURES.map((fixture) => (
+                      <option key={fixture.id} value={fixture.id}>
+                        {fixture.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="select-input speed-select"
+                    aria-label="Replay speed"
+                    value={replaySpeed}
+                    disabled={isRunning}
+                    onChange={(e) => setReplaySpeed(Number(e.target.value))}
+                  >
+                    <option value={1}>1x</option>
+                    <option value={2}>2x</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-compact"
+                    disabled={isRunning}
+                    onClick={startReplay}
+                  >
+                    Load demo result
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {reviewState.status !== 'idle' && reviewState.sourceLabel && (
@@ -524,14 +584,24 @@ function App() {
                 role="tabpanel"
                 aria-labelledby="tab-trace"
               >
-                <AgentTraceTab
-                  key={runSeq}
-                  state={reviewState}
-                  idleSeconds={idleSeconds}
-                  canRetry={canRetry}
-                  onStopClick={handleStopReview}
-                  onRetryClick={handleRunReview}
-                />
+                {traceCollapsed ? (
+                  <div className="empty-state">
+                    <p className="empty-title">Agent trace collapsed</p>
+                    <p className="empty-subtitle">
+                      Click <strong>Show trace</strong> above to view the live
+                      agent timeline.
+                    </p>
+                  </div>
+                ) : (
+                  <AgentTraceTab
+                    key={runSeq}
+                    state={reviewState}
+                    idleSeconds={idleSeconds}
+                    canRetry={canRetry}
+                    onStopClick={stopLiveReview}
+                    onRetryClick={handleRunReview}
+                  />
+                )}
               </div>
             ) : (
               <div
@@ -541,13 +611,23 @@ function App() {
               >
                 <FindingsTab
                   state={reviewState}
+                  code={code}
                   filename={filename}
+                  isReadOnly={Boolean(savedViewInfo)}
                   highlightedRange={highlightedRange}
+                  selectedFindingId={selectedFindingId}
                   onJumpToLines={handleJumpToLines}
+                  onReplaceEditorCode={(nextCode) => {
+                    setCode(nextCode)
+                    setHighlightedRange(null)
+                    setSelectedFindingId(null)
+                  }}
                 />
               </div>
             )}
           </div>
+            </>
+          )}
         </section>
       </main>
 
@@ -555,6 +635,25 @@ function App() {
         Safety: Submitted code is analyzed statically as untrusted data and is
         never executed.
       </footer>
+
+      <HistoryDrawer
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        returnFocusRef={historyButtonRef}
+        items={historyItems}
+        total={historyTotal}
+        loading={historyLoading}
+        error={historyError}
+        storeCode={storeCode}
+        settingsSaving={settingsSaving}
+        onSearchChange={(filters) => fetchReviews({ ...filters, offset: 0 })}
+        onLoadMore={(filters) => fetchReviews({ ...filters, append: true })}
+        onOpenReview={handleOpenSavedReview}
+        onDeleteReview={deleteReview}
+        onDeleteAllReviews={deleteAllReviews}
+        onToggleStoreCode={updateStoreCode}
+        onLoadReviewDetail={loadReviewDetail}
+      />
     </div>
   )
 }

@@ -1,6 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
+import {
+  getEditorValue,
+  isEditorDisabled,
+  setEditorValue,
+  waitForCodeMirrorReady,
+} from './helpers/editorTestHelper'
 
 const SAMPLE_LIST = [
   {
@@ -102,6 +108,7 @@ describe('App full UI states and live streaming', () => {
     consoleWarnSpy.mockRestore()
   })
 
+  // CodeMirror mounts and measures slowly in jsdom; this long test needs more than the 5s default.
   it('covers empty state, sample loading, Mock & Gemini fixture replays, filters, and line highlight', async () => {
     render(<App />)
 
@@ -110,12 +117,11 @@ describe('App full UI states and live streaming', () => {
     expect(screen.getByText('0 / 20,000 chars')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run review' })).toBeDisabled()
 
+    await waitForCodeMirrorReady('Source code')
     const sampleSelect = screen.getByLabelText('Demo sample')
     fireEvent.change(sampleSelect, { target: { value: 'buggy_app' } })
     await waitFor(() => {
-      expect(screen.getByLabelText('Source code')).toHaveValue(
-        SAMPLE_DETAIL.content,
-      )
+      expect(getEditorValue('Source code')).toBe(SAMPLE_DETAIL.content)
     })
 
     // Demo replay: Mock fixture
@@ -155,7 +161,7 @@ describe('App full UI states and live streaming', () => {
     })
     fireEvent.click(lineJumpBtn)
     expect(
-      document.querySelectorAll('.highlight-line-active').length,
+      document.querySelectorAll('[data-highlighted-range="2-2"]').length,
     ).toBeGreaterThan(0)
 
     // Filter findings
@@ -183,14 +189,12 @@ describe('App full UI states and live streaming', () => {
     ).toHaveLength(2)
 
     // Over-limit validation
-    fireEvent.change(screen.getByLabelText('Source code'), {
-      target: { value: 'a'.repeat(20001) },
-    })
+    setEditorValue('a'.repeat(20001), 'Source code')
     expect(
       screen.getByText(/exceeds the 20,000 character limit/i),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run review' })).toBeDisabled()
-  })
+  }, 20000)
 
   it('streams live review events, shows unverified findings then final verified result', async () => {
     let releaseVerify
@@ -238,17 +242,20 @@ describe('App full UI states and live streaming', () => {
 
     render(<App />)
     await screen.findByText('Backend connected')
+    await waitForCodeMirrorReady('Source code')
 
-    fireEvent.change(screen.getByLabelText('Source code'), {
-      target: { value: SAMPLE_DETAIL.content },
-    })
+    // Label resolves to editable CodeMirror element both before and during a running review
+    expect(screen.getByLabelText('Source code')).toBeInTheDocument()
+
+    setEditorValue(SAMPLE_DETAIL.content, 'Source code')
     fireEvent.click(screen.getByRole('button', { name: 'Run review' }))
 
     // Controls disabled while running, Stop visible, Live stream badge visible
     expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument()
     expect(screen.getByText('Live stream')).toBeInTheDocument()
     expect(screen.getByLabelText('Demo sample')).toBeDisabled()
-    expect(screen.getByLabelText('Source code')).toBeDisabled()
+    expect(screen.getByLabelText('Source code')).toBeInTheDocument()
+    expect(isEditorDisabled('Source code')).toBe(true)
 
     // Unverified finding appears in Findings tab while running
     fireEvent.click(screen.getByRole('tab', { name: /Findings/i }))
@@ -267,6 +274,7 @@ describe('App full UI states and live streaming', () => {
     expect(screen.getByRole('button', { name: 'Run review' })).toBeEnabled()
   })
 
+  // Long multi-scenario test; CodeMirror and history UI make it slower than the 5s default.
   it('handles Stop mid-run, 429 cooldown countdown, 4xx inline error, and network Retry', async () => {
     let abortableReject
     const fetchMock = makeBasicFetchMock(async (url, init) => {
@@ -323,14 +331,13 @@ describe('App full UI states and live streaming', () => {
 
     render(<App />)
     await screen.findByText('Backend connected')
+    await waitForCodeMirrorReady('Source code')
 
     // 1. 413 inline error
     fireEvent.change(screen.getByLabelText('Filename'), {
       target: { value: '413.py' },
     })
-    fireEvent.change(screen.getByLabelText('Source code'), {
-      target: { value: 'x = 1\n' },
-    })
+    setEditorValue('x = 1\n', 'Source code')
     fireEvent.click(screen.getByRole('button', { name: 'Run review' }))
     expect(
       await screen.findByText(/Input exceeds MAX_CODE_CHARS limit/i),
@@ -377,5 +384,5 @@ describe('App full UI states and live streaming', () => {
     expect(await screen.findAllByText(/Review cancelled/i)).toHaveLength(2)
     expect(screen.getByText('Live partial bug')).toBeInTheDocument()
     void abortableReject
-  })
+  }, 20000)
 })

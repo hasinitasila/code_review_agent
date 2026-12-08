@@ -5,13 +5,34 @@ This reference documents the endpoints and JSON payloads consumed by the React f
 ## Endpoints
 
 - `GET /health` -> `{"status": "ok"}`
-- `GET /config/status` -> `{provider, model, mock_mode, key_configured, max_code_chars}`
+- `GET /config/status` -> `{provider, model, mock_mode, key_configured, max_code_chars, max_files_per_batch, max_zip_bytes, max_llm_calls_per_batch, github_fetch_enabled}`
 - `POST /llm/test` -> `{ok, provider, model, mock_mode, reply}`
 - `POST /tools/analyze` -> `{findings, metrics, chunks_count}` (static analysis only)
 - `POST /review` -> `ReviewResult` + `trace` (`list[AgentEvent]`)
 - `POST /review/stream` -> Server-Sent Events (`text/event-stream`)
+- `POST /files/extract-zip` -> raw `application/zip` body -> `{files, skipped}`
+- `POST /files/fetch-github` -> `{url}` -> `{source_type, files, skipped}`
+- `POST /review/batch/estimate` -> `{files}` -> `{file_count, estimated_llm_calls, max_llm_calls_per_batch, over_confirm_threshold, over_batch_limit}`
+- `POST /review/batch/stream` -> `{files}` -> sequential batch SSE stream (`text/event-stream`)
+- `POST /reports/batch` -> `{format, results}` -> `markdown`, `json`, or `sarif` report download
 - `GET /samples` -> list of `{id, display_name, filename, language, mode, description}`
 - `GET /samples/{id}` -> sample metadata + `content`
+- `GET /reviews?limit=&offset=&q=&degraded=&language=&since=` -> paginated `ReviewListResponse` (`total`, `limit`, `offset`, `items` without `result_json`/`trace_json`)
+- `GET /reviews/{id}` -> full `ReviewDetailRecord` (`result`, `trace`, `code` if stored, `stored_code`)
+- `DELETE /reviews/{id}` -> `{deleted: 1}` (404 if unknown, 400 on invalid UUID)
+- `DELETE /reviews?confirm=true` -> `{deleted: N}` (400 if `confirm=true` is omitted)
+- `GET /settings/history` -> `{store_code: bool}`
+- `PUT /settings/history` -> `{store_code: bool}`
+
+## Review History Privacy
+
+- When `store_code` is `true` (default), finished reviews store `code`, `result`, and `trace` in SQLite (`REVIEW_DB_PATH`, default `backend/data/reviews.db`).
+- When `store_code` is `false`, `code` is stored as `NULL`, `stored_code` is `false`, and `fixed_code` is stripped from all stored findings and trace events. API keys and request headers are never stored.
+
+## Parallelism & CLI Reporting
+
+- `SPECIALIST_CONCURRENCY` (`1–4`, default `2`) and `SPECIALIST_STAGGER_SECONDS` (default `0.5`) control bounded specialist execution; `SPECIALIST_CONCURRENCY=1` preserves sequential event order.
+- `backend/app/reports.py` provides `to_markdown(result, filename)` and `to_sarif(result, filename)` (SARIF 2.1.0), used by `python -m codereview review`.
 
 ## SSE Stream (`POST /review/stream`)
 
@@ -24,6 +45,13 @@ data: <json>
 
 Event types emitted during a review:
 `started`, `tool_call`, `tool_result`, `thinking`, `plan`, `agent_start`, `finding`, `verify`, `agent_done`, `warning`, `done`, `error`, and a final `result` event whose `data` is the full `ReviewResult`. Heartbeat comments (`: ping`) are sent every 10 seconds if the stream is idle.
+
+## Batch SSE Stream (`POST /review/batch/stream`)
+
+- Acquires `review_guard` once for the entire batch (returns `429` if busy).
+- Batch-level events: `batch_start` (`{total_files, max_llm_calls_per_batch, batch_timeout_seconds}`), `file_start` (`{file_index, path, language, mode}`), `file_done` (`{file_index, path, result}`), `file_skipped` (`{file_index, path, reason}`), `file_error` (`{file_index, path, message}`), and `batch_done` (`{total_files, completed_files, skipped_files, failed_files, total_findings, llm_calls_used, duration_ms}`).
+- All inner single-file `AgentEvent` frames are forwarded with `file_index` and `path` attached.
+- Limits: `MAX_FILES_PER_BATCH=10`, `MAX_ZIP_BYTES=2000000`, `MAX_ZIP_ENTRIES=500`, `MAX_UNCOMPRESSED_TOTAL_BYTES=5000000`, `MAX_COMPRESSION_RATIO=100`, `MAX_LLM_CALLS_PER_BATCH=40`, `BATCH_TIMEOUT_SECONDS=600`, `BATCH_FILE_COOLDOWN_SECONDS=2`, `GITHUB_FETCH_ENABLED=true`, `GITHUB_FETCH_TIMEOUT_SECONDS=10`, `GITHUB_MAX_BYTES=1000000`.
 
 ## Key Fields on `ReviewResult`
 
@@ -42,8 +70,10 @@ Event types emitted during a review:
 
 - `"ruff"` — reported by Ruff
 - `"bandit"` — reported by Bandit
+- `"eslint"` — reported by ESLint (JavaScript / TypeScript)
+- `"semgrep"` — reported by Semgrep (when `SEMGREP_ENABLED=true`)
 - `"llm"` — reported by an LLM specialist
-- `"ruff+bandit"`, `"ruff+llm"`, `"bandit+llm"`, `"ruff+bandit+llm"` — merged finding corroborated by multiple sources
+- `"ruff+bandit"`, `"ruff+llm"`, `"bandit+llm"`, `"ruff+bandit+llm"`, `"eslint+llm"`, `"semgrep+llm"`, `"eslint+semgrep"`, `"eslint+semgrep+llm"` — merged finding corroborated by multiple sources
 
 ## Dev-Only Failure Simulation (`MOCK_FAIL_AGENTS`)
 

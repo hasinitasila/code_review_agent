@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import './HowItWorks.css'
 
 const PIPELINE_STEPS = [
   {
@@ -27,8 +28,18 @@ const PIPELINE_STEPS = [
   },
 ]
 
-export function HowItWorks() {
-  const [open, setOpen] = useState(false)
+export function HowItWorks({ open: controlledOpen, onToggle }) {
+  const [internalOpen, setInternalOpen] = useState(false)
+  const isControlled = typeof controlledOpen === 'boolean'
+  const open = isControlled ? controlledOpen : internalOpen
+
+  function handleToggle() {
+    if (onToggle) {
+      onToggle()
+    } else {
+      setInternalOpen((prev) => !prev)
+    }
+  }
 
   return (
     <section className="how-it-works" aria-label="Pipeline overview">
@@ -40,21 +51,34 @@ export function HowItWorks() {
           type="button"
           className="how-toggle-btn"
           aria-expanded={open}
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={handleToggle}
         >
           {open ? 'Hide how it works' : 'How it works'}
         </button>
       </div>
 
       {open && (
-        <ol className="pipeline-steps-grid">
-          {PIPELINE_STEPS.map((step) => (
-            <li key={step.name} className="pipeline-step-card">
-              <div className="pipeline-step-name">{step.name}</div>
-              <div className="pipeline-step-detail">{step.detail}</div>
-            </li>
-          ))}
-        </ol>
+        <>
+          <ol className="pipeline-steps-grid">
+            {PIPELINE_STEPS.map((step) => (
+              <li key={step.name} className="pipeline-step-card">
+                <div className="pipeline-step-name">{step.name}</div>
+                <div className="pipeline-step-detail">{step.detail}</div>
+              </li>
+            ))}
+          </ol>
+          <p className="how-risk-note">
+            <strong>Risk score (0–100):</strong> weighted sum of findings by
+            severity (critical 25, high 10, medium 4, low 1, info 0), capped at
+            100.
+          </p>
+          <p className="how-risk-note">
+            <strong>Review comparison:</strong> matches findings one-to-one
+            across runs (ignoring unstable IDs) when category matches, title is
+            identical or shares &ge;60% words, and line ranges are within 3
+            lines.
+          </p>
+        </>
       )}
     </section>
   )

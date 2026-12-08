@@ -293,3 +293,40 @@ def test_diff_mode_review_pipeline() -> None:
     assert "parse_diff" in result.tools_called
     assert len(result.findings) >= 3
     assert trace[-1].type == "done"
+
+
+class _PlannerOmitsPerformanceClient(MockLLMClient):
+    def generate_json(self, system: str, prompt: str, schema: type[T]) -> T:
+        if schema is ReviewPlan:
+            return ReviewPlan(
+                specialists=["security", "bug", "style"],
+                chunk_indices=[0],
+                reasons=[],
+                reasoning="Skipping performance on purpose for test.",
+            )  # type: ignore[return-value]
+        return super().generate_json(system, prompt, schema)
+
+
+def test_nested_loop_forces_performance_specialist() -> None:
+    nested_code = (
+        "def find_dups(a: list[int], b: list[int]) -> list[int]:\n"
+        "    out: list[int] = []\n"
+        "    for x in a:\n"
+        "        for y in b:\n"
+        "            if x == y:\n"
+        "                out.append(x)\n"
+        "    return out\n"
+    )
+    result, trace = run_review_with_trace(
+        ReviewRequest(
+            code=nested_code,
+            filename="nested.py",
+            language="python",
+            mode="code",
+        ),
+        llm_client=_PlannerOmitsPerformanceClient(delay_seconds=0.0),
+        settings=_fast_settings(),
+    )
+    plan_event = next(evt for evt in trace if evt.type == "plan")
+    assert "performance" in plan_event.data["specialists"]
+    assert any(f.category == "performance" for f in result.findings)

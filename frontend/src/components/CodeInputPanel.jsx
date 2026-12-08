@@ -1,14 +1,29 @@
-import { useEffect, useMemo, useRef } from 'react'
-
-const LINE_HEIGHT_PX = 21
+import { useMemo } from 'react'
+import { BatchSourcePanel } from './BatchSourcePanel'
+import { CodeEditor } from './CodeEditor'
+import './CodeInputPanel.css'
 
 export function CodeInputPanel({
+  sourceMode = 'single',
+  onSourceModeChange,
+  apiBaseUrl = '',
+  batchLimits,
+  onRunBatch,
+  onStopBatch,
+  onClearBatch,
+  onRetryBatch,
+  batchRunning = false,
+  batchReadOnly = false,
+  batchCooldownSeconds = 0,
+  batchRunError = '',
+  batchCanRetry = false,
   code,
   onCodeChange,
   filename,
   onFilenameChange,
   language,
   onLanguageChange,
+  detectedLanguage,
   mode,
   onModeChange,
   maxCodeChars,
@@ -19,6 +34,9 @@ export function CodeInputPanel({
   samplesError,
   sampleContentLoading,
   highlightedRange,
+  findings,
+  theme,
+  onSelectFinding,
   isRunning,
   cooldownSeconds,
   runError,
@@ -28,15 +46,6 @@ export function CodeInputPanel({
   onStopClick,
   onRetryClick,
 }) {
-  const textareaRef = useRef(null)
-  const gutterRef = useRef(null)
-  const highlightLayerRef = useRef(null)
-
-  const lines = useMemo(() => {
-    const split = code ? code.split('\n') : ['']
-    return split.length > 0 ? split : ['']
-  }, [code])
-
   const charCount = code.length
   const isEmpty = !code.trim()
   const isOverLimit = charCount > maxCodeChars
@@ -47,64 +56,112 @@ export function CodeInputPanel({
     [samples, selectedSampleId],
   )
 
-  useEffect(() => {
-    if (!highlightedRange || !textareaRef.current) {
-      return
-    }
-    const targetLine = Math.max(1, highlightedRange.start || 1)
-    const nextScrollTop = Math.max(0, (targetLine - 3) * LINE_HEIGHT_PX)
-    textareaRef.current.scrollTop = nextScrollTop
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = nextScrollTop
-    }
-    if (highlightLayerRef.current) {
-      highlightLayerRef.current.scrollTop = nextScrollTop
-    }
-  }, [highlightedRange])
-
-  function handleEditorScroll(event) {
-    const top = event.target.scrollTop
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = top
-    }
-    if (highlightLayerRef.current) {
-      highlightLayerRef.current.scrollTop = top
-    }
-  }
-
-  function isLineHighlighted(lineNum) {
-    if (!highlightedRange || !highlightedRange.start) {
-      return false
-    }
-    const end = highlightedRange.end || highlightedRange.start
-    return lineNum >= highlightedRange.start && lineNum <= end
-  }
+  const editorLabel = mode === 'diff' ? 'Unified diff' : 'Source code'
+  const editorPlaceholder =
+    mode === 'diff'
+      ? 'Paste a unified git diff here or choose a sample above...'
+      : 'Paste code here or choose a demo sample above...'
 
   return (
     <section className="panel input-panel" aria-label="Code input">
       <div className="panel-header">
         <h2 className="panel-title">Input</h2>
-        <div className="mode-toggle" role="group" aria-label="Review mode">
-          <button
-            type="button"
-            className={`mode-btn ${mode === 'code' ? 'active' : ''}`}
-            aria-pressed={mode === 'code'}
-            disabled={isRunning}
-            onClick={() => onModeChange('code')}
-          >
-            Code
-          </button>
-          <button
-            type="button"
-            className={`mode-btn ${mode === 'diff' ? 'active' : ''}`}
-            aria-pressed={mode === 'diff'}
-            disabled={isRunning}
-            onClick={() => onModeChange('diff')}
-          >
-            Diff
-          </button>
-        </div>
+        {onSourceModeChange && (
+          <div className="source-switch" role="group" aria-label="Input source">
+            <button
+              type="button"
+              className={`mode-btn ${sourceMode === 'single' ? 'active' : ''}`}
+              aria-pressed={sourceMode === 'single'}
+              disabled={isRunning || batchRunning}
+              onClick={() => onSourceModeChange('single')}
+            >
+              Single file
+            </button>
+            <button
+              type="button"
+              className={`mode-btn ${sourceMode === 'zip' ? 'active' : ''}`}
+              aria-pressed={sourceMode === 'zip'}
+              disabled={isRunning || batchRunning}
+              onClick={() => onSourceModeChange('zip')}
+            >
+              Zip upload
+            </button>
+            <button
+              type="button"
+              className={`mode-btn ${sourceMode === 'github' ? 'active' : ''}`}
+              aria-pressed={sourceMode === 'github'}
+              disabled={isRunning || batchRunning}
+              onClick={() => onSourceModeChange('github')}
+            >
+              GitHub URL
+            </button>
+          </div>
+        )}
+        {sourceMode === 'single' && (
+          <div className="mode-toggle" role="group" aria-label="Review mode">
+            <button
+              type="button"
+              className={`mode-btn ${mode === 'code' ? 'active' : ''}`}
+              aria-pressed={mode === 'code'}
+              disabled={isRunning}
+              onClick={() => onModeChange('code')}
+            >
+              Code
+            </button>
+            <button
+              type="button"
+              className={`mode-btn ${mode === 'diff' ? 'active' : ''}`}
+              aria-pressed={mode === 'diff'}
+              disabled={isRunning}
+              onClick={() => onModeChange('diff')}
+            >
+              Diff
+            </button>
+          </div>
+        )}
       </div>
+
+      {sourceMode !== 'single' ? (
+        <>
+          <BatchSourcePanel
+            sourceMode={sourceMode}
+            apiBaseUrl={apiBaseUrl}
+            batchLimits={batchLimits}
+            isRunning={batchRunning}
+            cooldownSeconds={batchCooldownSeconds}
+            runError={batchRunError}
+            canRetry={batchCanRetry}
+            onRunBatch={onRunBatch}
+            onStopBatch={onStopBatch}
+            onClearBatch={onClearBatch}
+            onRetryBatch={onRetryBatch}
+          />
+          {batchReadOnly && (
+            <div className="editor-section batch-readonly-preview">
+              <div className="editor-top-bar">
+                <label id="code-editor-label" className="field-label">
+                  {filename || editorLabel} (read-only)
+                </label>
+              </div>
+              <CodeEditor
+                code={code}
+                onChange={() => {}}
+                language={language}
+                detectedLanguage={detectedLanguage}
+                filename={filename}
+                mode={mode}
+                theme={theme}
+                disabled={true}
+                ariaLabel={editorLabel}
+                findings={findings}
+                highlightedRange={highlightedRange}
+                onSelectFinding={onSelectFinding}
+              />
+            </div>
+          )}
+        </>
+      ) : (
+        <>
 
       <div className="field-group">
         <label className="field-label" htmlFor="sample-picker">
@@ -167,6 +224,7 @@ export function CodeInputPanel({
             <option value="python">Python</option>
             <option value="javascript">JavaScript</option>
             <option value="typescript">TypeScript</option>
+            <option value="auto">Auto-detect</option>
             <option value="other">Other</option>
           </select>
         </div>
@@ -174,8 +232,8 @@ export function CodeInputPanel({
 
       <div className="editor-section">
         <div className="editor-top-bar">
-          <label className="field-label" htmlFor="code-editor">
-            {mode === 'diff' ? 'Unified diff' : 'Source code'}
+          <label id="code-editor-label" className="field-label">
+            {editorLabel}
           </label>
           <span
             className={`char-counter ${isOverLimit ? 'char-counter-over' : ''}`}
@@ -185,56 +243,21 @@ export function CodeInputPanel({
           </span>
         </div>
 
-        <div className="editor-frame">
-          <div ref={gutterRef} className="editor-gutter" aria-hidden="true">
-            {lines.map((_, idx) => {
-              const lineNum = idx + 1
-              const active = isLineHighlighted(lineNum)
-              return (
-                <div
-                  key={lineNum}
-                  className={`gutter-line ${active ? 'gutter-line-active' : ''}`}
-                >
-                  {lineNum}
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="editor-body">
-            <div
-              ref={highlightLayerRef}
-              className="editor-highlight-layer"
-              aria-hidden="true"
-            >
-              {lines.map((_, idx) => {
-                const lineNum = idx + 1
-                const active = isLineHighlighted(lineNum)
-                return (
-                  <div
-                    key={lineNum}
-                    className={`highlight-line ${active ? 'highlight-line-active' : ''}`}
-                  />
-                )
-              })}
-            </div>
-            <textarea
-              ref={textareaRef}
-              id="code-editor"
-              className="code-textarea"
-              value={code}
-              disabled={isRunning}
-              onChange={(e) => onCodeChange(e.target.value)}
-              onScroll={handleEditorScroll}
-              spellCheck={false}
-              placeholder={
-                mode === 'diff'
-                  ? 'Paste a unified git diff here or choose a sample above...'
-                  : 'Paste code here or choose a demo sample above...'
-              }
-            />
-          </div>
-        </div>
+        <CodeEditor
+          code={code}
+          onChange={onCodeChange}
+          language={language}
+          detectedLanguage={detectedLanguage}
+          filename={filename}
+          mode={mode}
+          theme={theme}
+          disabled={isRunning}
+          placeholder={editorPlaceholder}
+          ariaLabel={editorLabel}
+          findings={findings}
+          highlightedRange={highlightedRange}
+          onSelectFinding={onSelectFinding}
+        />
 
         {isEmpty && (
           <p className="field-hint">
@@ -295,6 +318,8 @@ export function CodeInputPanel({
         <p className="inline-error run-feedback" role="alert">
           {runError}
         </p>
+      )}
+        </>
       )}
     </section>
   )

@@ -32,9 +32,30 @@ class Settings(BaseModel):
     agent_timeout_seconds: int = Field(default=30, ge=5, le=180)
     review_timeout_seconds: int = Field(default=120, ge=10, le=600)
     review_cooldown_seconds: float = Field(default=3.0, ge=0.0, le=60.0)
+    specialist_concurrency: int = Field(default=2, ge=1, le=4)
+    specialist_stagger_seconds: float = Field(default=0.5, ge=0.0, le=10.0)
 
     # Dev-only mock failure simulation (comma-separated agent names, honored only in mock mode)
     mock_fail_agents: list[str] = Field(default_factory=list)
+
+    # SQLite review history database path (defaults to backend/data/reviews.db when empty)
+    review_db_path: str = ""
+
+    # Optional Semgrep analyzer (off by default; can be unreliable on native Windows)
+    semgrep_enabled: bool = False
+
+    # Batch review, zip extraction, and GitHub fetch limits
+    max_files_per_batch: int = Field(default=10, ge=1, le=50)
+    max_zip_bytes: int = Field(default=2_000_000, ge=1024, le=20_000_000)
+    max_zip_entries: int = Field(default=500, ge=1, le=5000)
+    max_uncompressed_total_bytes: int = Field(default=5_000_000, ge=1024, le=50_000_000)
+    max_compression_ratio: int = Field(default=100, ge=2, le=1000)
+    max_llm_calls_per_batch: int = Field(default=40, ge=1, le=200)
+    batch_timeout_seconds: int = Field(default=600, ge=10, le=3600)
+    batch_file_cooldown_seconds: float = Field(default=2.0, ge=0.0, le=30.0)
+    github_fetch_enabled: bool = True
+    github_fetch_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    github_max_bytes: int = Field(default=1_000_000, ge=1024, le=10_000_000)
 
     @field_validator("llm_provider", mode="before")
     @classmethod
@@ -100,7 +121,24 @@ def load_settings() -> Settings:
         agent_timeout_seconds=int(os.getenv("AGENT_TIMEOUT_SECONDS", "30")),
         review_timeout_seconds=int(os.getenv("REVIEW_TIMEOUT_SECONDS", "120")),
         review_cooldown_seconds=float(os.getenv("REVIEW_COOLDOWN_SECONDS", "3")),
+        specialist_concurrency=int(os.getenv("SPECIALIST_CONCURRENCY", "2")),
+        specialist_stagger_seconds=float(os.getenv("SPECIALIST_STAGGER_SECONDS", "0.5")),
         mock_fail_agents=os.getenv("MOCK_FAIL_AGENTS", ""),
+        review_db_path=os.getenv("REVIEW_DB_PATH", ""),
+        semgrep_enabled=os.getenv("SEMGREP_ENABLED", "false").strip().lower()
+        in {"1", "true", "yes", "on"},
+        max_files_per_batch=int(os.getenv("MAX_FILES_PER_BATCH", "10")),
+        max_zip_bytes=int(os.getenv("MAX_ZIP_BYTES", "2000000")),
+        max_zip_entries=int(os.getenv("MAX_ZIP_ENTRIES", "500")),
+        max_uncompressed_total_bytes=int(os.getenv("MAX_UNCOMPRESSED_TOTAL_BYTES", "5000000")),
+        max_compression_ratio=int(os.getenv("MAX_COMPRESSION_RATIO", "100")),
+        max_llm_calls_per_batch=int(os.getenv("MAX_LLM_CALLS_PER_BATCH", "40")),
+        batch_timeout_seconds=int(os.getenv("BATCH_TIMEOUT_SECONDS", "600")),
+        batch_file_cooldown_seconds=float(os.getenv("BATCH_FILE_COOLDOWN_SECONDS", "2")),
+        github_fetch_enabled=os.getenv("GITHUB_FETCH_ENABLED", "true").strip().lower()
+        in {"1", "true", "yes", "on"},
+        github_fetch_timeout_seconds=int(os.getenv("GITHUB_FETCH_TIMEOUT_SECONDS", "10")),
+        github_max_bytes=int(os.getenv("GITHUB_MAX_BYTES", "1000000")),
     )
 
 

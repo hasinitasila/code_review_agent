@@ -59,7 +59,14 @@ export function buildMarkdownReport({
         '',
       )
       if (f.fixed_code) {
-        lines.push('```python', f.fixed_code, '```', '')
+        const lower = String(filename || '').toLowerCase()
+        const fenceLang =
+          lower.endsWith('.ts') || lower.endsWith('.tsx')
+            ? 'typescript'
+            : lower.endsWith('.js') || lower.endsWith('.jsx')
+              ? 'javascript'
+              : 'python'
+        lines.push(`\`\`\`${fenceLang}`, f.fixed_code, '```', '')
       }
     }
   }

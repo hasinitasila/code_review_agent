@@ -1,0 +1,169 @@
+.mode-toggle,
+.source-switch {
+  display: inline-flex;
+  background: var(--surface-subtle);
+  padding: 3px;
+  border-radius: var(--radius-lg);
+  flex-wrap: wrap;
+}
+
+.batch-readonly-preview {
+  margin-top: var(--space-3);
+}
+
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  padding: 0.3rem 0.75rem;
+  border-radius: 7px;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.mode-btn.active {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.meta-row {
+  display: grid;
+  grid-template-columns: 1fr 150px;
+  gap: var(--space-3);
+}
+
+.editor-section {
+  margin-bottom: var(--space-4);
+}
+
+.editor-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.35rem;
+}
+
+.char-counter {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.char-counter-over {
+  color: var(--status-danger-strong);
+  font-weight: 600;
+}
+
+.editor-frame {
+  display: flex;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface-editor);
+  height: 360px;
+}
+
+.codemirror-host {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+
+.cm-severity-gutter {
+  width: 18px;
+  background: var(--surface-editor-gutter);
+}
+
+.cm-sev-dot {
+  display: block;
+  width: 9px;
+  height: 9px;
+  margin: 6px auto 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.cm-sev-critical {
+  background: var(--sev-critical-bg);
+}
+
+.cm-sev-high {
+  background: var(--status-danger-solid);
+}
+
+.cm-sev-medium {
+  background: var(--status-warning-dot);
+}
+
+.cm-sev-low {
+  background: var(--border-strong);
+}
+
+.cm-sev-info {
+  background: var(--brand-primary);
+}
+
+.cm-finding-underline {
+  text-decoration: underline wavy;
+  text-underline-offset: 3px;
+}
+
+.cm-finding-critical {
+  text-decoration-color: var(--sev-critical-bg);
+}
+
+.cm-finding-high {
+  text-decoration-color: var(--status-danger-solid);
+}
+
+.cm-finding-medium {
+  text-decoration-color: var(--status-warning-dot);
+}
+
+.cm-finding-low {
+  text-decoration-color: var(--border-strong);
+}
+
+.cm-finding-info {
+  text-decoration-color: var(--brand-primary);
+}
+
+.cm-highlight-line-active {
+  background: var(--surface-highlight);
+}
+
+.code-textarea {
+  width: 100%;
+  height: 100%;
+  border: none;
+  resize: none;
+  background: transparent;
+  padding: 10px 12px 24px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--text-primary);
+  white-space: pre;
+  overflow: auto;
+}
+
+.code-textarea:focus {
+  outline: none;
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.run-feedback {
+  margin-top: 0.6rem;
+}

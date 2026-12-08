@@ -178,4 +178,46 @@ describe('reviewReducer and UI rendering', () => {
     ).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Download JSON' })).toBeDisabled()
   })
+
+  it('handles interleaved events from parallel specialists without mixing agent state', () => {
+    let state = reviewReducer(initialReviewState, { type: 'LIVE_START' })
+    const interleaved = [
+      { type: 'agent_start', payload: { id: '1', type: 'agent_start', agent: 'bug_specialist', message: 'Bug start' } },
+      { type: 'agent_start', payload: { id: '2', type: 'agent_start', agent: 'security_specialist', message: 'Sec start' } },
+      {
+        type: 'finding',
+        payload: {
+          id: '3',
+          type: 'finding',
+          agent: 'security_specialist',
+          message: 'Sec finding',
+          data: { id: 's1', category: 'security', severity: 'high', title: 'XSS', description: 'd', line_start: 2, line_end: 2, suggestion: 's', source: 'llm' },
+        },
+      },
+      {
+        type: 'finding',
+        payload: {
+          id: '4',
+          type: 'finding',
+          agent: 'bug_specialist',
+          message: 'Bug finding',
+          data: { id: 'b1', category: 'bug', severity: 'medium', title: 'Bare except', description: 'd', line_start: 5, line_end: 5, suggestion: 's', source: 'llm' },
+        },
+      },
+      { type: 'agent_done', payload: { id: '5', type: 'agent_done', agent: 'security_specialist', message: 'Sec done', data: { findings_count: 1 }, duration_ms: 15 } },
+      { type: 'agent_done', payload: { id: '6', type: 'agent_done', agent: 'bug_specialist', message: 'Bug done', data: { findings_count: 1 }, duration_ms: 20 } },
+    ]
+
+    for (const action of interleaved) {
+      state = reviewReducer(state, action)
+    }
+
+    expect(state.agents.bug.status).toBe('done')
+    expect(state.agents.bug.findingCount).toBe(1)
+    expect(state.agents.bug.events).toHaveLength(3)
+    expect(state.agents.security.status).toBe('done')
+    expect(state.agents.security.findingCount).toBe(1)
+    expect(state.agents.security.events).toHaveLength(3)
+    expect(state.liveFindings).toHaveLength(2)
+  })
 })

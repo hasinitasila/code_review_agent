@@ -29,6 +29,30 @@ _SAMPLE_CATALOG: list[SampleSummary] = [
         mode="code",
         description="Well-structured Python file with parameterized queries and context managers.",
     ),
+    SampleSummary(
+        id="buggy_js",
+        display_name="Buggy JS Handler",
+        filename="buggy_js.js",
+        language="javascript",
+        mode="code",
+        description="JavaScript module with innerHTML XSS, eval, missing await, loose equality, and nested loops.",
+    ),
+    SampleSummary(
+        id="buggy_ts",
+        display_name="Buggy TS Service",
+        filename="buggy_ts.ts",
+        language="typescript",
+        mode="code",
+        description="TypeScript module with unsafe any, non-null assertion, eval, and innerHTML.",
+    ),
+    SampleSummary(
+        id="sample_diff_bug",
+        display_name="Discount Diff Bug",
+        filename="sample_diff_bug.patch",
+        language="python",
+        mode="diff",
+        description="Unified diff introducing eval() on user input and a bare except clause.",
+    ),
 ]
 
 _CATALOG_BY_ID: dict[str, SampleSummary] = {

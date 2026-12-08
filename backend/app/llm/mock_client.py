@@ -309,6 +309,136 @@ def _scan_style(start_line: int, code: str) -> list[SpecialistFindingItem]:
     return items
 
 
+def _detect_prompt_language(prompt: str) -> str:
+    match = re.search(r"File:\s*.*?\(language:\s*([^)]+)\)", prompt)
+    if match:
+        return match.group(1).strip().lower()
+    return "python"
+
+
+# NOTE: Mock heuristics below are deterministic offline approximations for demos/tests,
+# not a real LLM. They provide basic JS/TS coverage alongside Python AST heuristics.
+def _scan_js_ts_security_mock(start_line: int, code: str) -> list[SpecialistFindingItem]:
+    items: list[SpecialistFindingItem] = []
+    for offset, raw_line in enumerate(code.splitlines()):
+        stripped = raw_line.lstrip()
+        if stripped.startswith("//"):
+            continue
+        ln = start_line + offset
+        if re.search(r"\b(eval|Function)\s*\(", raw_line):
+            items.append(
+                SpecialistFindingItem(
+                    category="security",
+                    severity="high",
+                    title="Unsafe dynamic code execution (eval/Function)",
+                    description="Executing strings via eval() or new Function() enables arbitrary code execution.",
+                    line_start=ln,
+                    line_end=ln,
+                    suggestion="Replace eval()/new Function() with JSON.parse() or explicit logic.",
+                    fixed_code="JSON.parse(input)",
+                )
+            )
+        elif re.search(r"\.innerHTML\s*=|\bdocument\.write\s*\(", raw_line):
+            items.append(
+                SpecialistFindingItem(
+                    category="security",
+                    severity="high",
+                    title="Potential DOM XSS via innerHTML / document.write",
+                    description="Assigning untrusted content to innerHTML or document.write() can execute injected scripts.",
+                    line_start=ln,
+                    line_end=ln,
+                    suggestion="Use textContent or sanitize HTML before inserting into the DOM.",
+                    fixed_code="element.textContent = userInput",
+                )
+            )
+    return items
+
+
+def _scan_js_ts_bugs_mock(start_line: int, code: str, language: str) -> list[SpecialistFindingItem]:
+    items: list[SpecialistFindingItem] = []
+    lines = code.splitlines()
+    for offset, raw_line in enumerate(lines):
+        stripped = raw_line.lstrip()
+        if stripped.startswith("//"):
+            continue
+        ln = start_line + offset
+        if re.search(r"[^=!]==[^=]", raw_line):
+            items.append(
+                SpecialistFindingItem(
+                    category="bug",
+                    severity="medium",
+                    title="Loose equality (==) can cause unexpected type coercion",
+                    description="Using '==' performs implicit type coercion; prefer strict '==='.",
+                    line_start=ln,
+                    line_end=ln,
+                    suggestion="Replace '==' with strict equality '==='.",
+                )
+            )
+        if re.search(r"\basync\s+function\b", raw_line):
+            # Look ahead a few lines for fetch( or axios. without await
+            window = "\n".join(lines[offset : min(len(lines), offset + 6)])
+            if re.search(r"\b(fetch|axios\.\w+)\s*\(", window) and "await" not in window:
+                items.append(
+                    SpecialistFindingItem(
+                        category="bug",
+                        severity="medium",
+                        title="Async function calls Promise-returning API without await",
+                        description="Calling fetch() or axios without await may return an unresolved Promise or miss errors.",
+                        line_start=ln,
+                        line_end=ln,
+                        suggestion="Await the Promise and handle rejection with try/catch.",
+                    )
+                )
+        if language == "typescript" and re.search(r"\bas\s+any\b|:\s*any\b", raw_line):
+            items.append(
+                SpecialistFindingItem(
+                    category="bug",
+                    severity="medium",
+                    title="Unsafe 'any' type bypasses TypeScript type safety",
+                    description="Using 'any' disables compile-time type checking and can hide runtime errors.",
+                    line_start=ln,
+                    line_end=ln,
+                    suggestion="Replace 'any' with a specific interface or 'unknown' with type narrowing.",
+                )
+            )
+        if language == "typescript" and re.search(r"\w+!\.", raw_line):
+            items.append(
+                SpecialistFindingItem(
+                    category="bug",
+                    severity="medium",
+                    title="Non-null assertion (!.) risks runtime TypeError",
+                    description="Asserting non-null with '!.' suppresses null checks and can throw at runtime.",
+                    line_start=ln,
+                    line_end=ln,
+                    suggestion="Guard against null/undefined or use optional chaining ('?.').",
+                )
+            )
+    return items
+
+
+def _scan_js_ts_performance_mock(start_line: int, code: str) -> list[SpecialistFindingItem]:
+    items: list[SpecialistFindingItem] = []
+    lines = code.splitlines()
+    for offset, raw_line in enumerate(lines):
+        if re.search(r"\bfor\s*\(", raw_line):
+            lookahead = "\n".join(lines[offset + 1 : min(len(lines), offset + 8)])
+            if re.search(r"\bfor\s*\(", lookahead):
+                ln = start_line + offset
+                items.append(
+                    SpecialistFindingItem(
+                        category="performance",
+                        severity="medium",
+                        title="Nested loop causes quadratic O(n * m) scan",
+                        description="Nested loops iterate repeatedly over collections and degrade as input grows.",
+                        line_start=ln,
+                        line_end=min(start_line + len(lines) - 1, ln + 4),
+                        suggestion="Precompute a Set or Map for O(1) lookups.",
+                    )
+                )
+                break
+    return items
+
+
 class MockLLMClient(LLMClient):
     """Pattern-aware mock LLM client for offline demos and testing without an API key."""
 
@@ -404,18 +534,27 @@ class MockLLMClient(LLMClient):
     def _mock_specialist(self, system: str, prompt: str) -> SpecialistTurn:
         cat_match = re.search(r"'(\w+)' Specialist", system)
         category: Category = cat_match.group(1) if cat_match else "bug"  # type: ignore[assignment]
+        lang = _detect_prompt_language(prompt)
         blocks = _extract_code_blocks(prompt)
 
         findings: list[SpecialistFindingItem] = []
         for start_line, code_text in blocks:
-            if category == "security":
-                findings.extend(_scan_security(start_line, code_text))
-            elif category == "bug":
-                findings.extend(_scan_bugs(start_line, code_text))
-            elif category == "performance":
-                findings.extend(_scan_performance(start_line, code_text))
-            elif category == "style":
-                findings.extend(_scan_style(start_line, code_text))
+            if lang in ("javascript", "typescript"):
+                if category == "security":
+                    findings.extend(_scan_js_ts_security_mock(start_line, code_text))
+                elif category == "bug":
+                    findings.extend(_scan_js_ts_bugs_mock(start_line, code_text, lang))
+                elif category == "performance":
+                    findings.extend(_scan_js_ts_performance_mock(start_line, code_text))
+            else:
+                if category == "security":
+                    findings.extend(_scan_security(start_line, code_text))
+                elif category == "bug":
+                    findings.extend(_scan_bugs(start_line, code_text))
+                elif category == "performance":
+                    findings.extend(_scan_performance(start_line, code_text))
+                elif category == "style":
+                    findings.extend(_scan_style(start_line, code_text))
 
         return SpecialistTurn(
             action="final",

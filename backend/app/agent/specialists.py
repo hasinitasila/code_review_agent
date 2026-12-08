@@ -82,10 +82,8 @@ def run_specialist(
 
         # Validate with Pydantic and retry once on malformed response or disallowed action
         for attempt in range(2):
-            if state.is_cancelled() or state.budget_exhausted():
+            if not state.try_reserve_llm_call():
                 break
-            state.llm_calls_used += 1
-            state.llm_attempts += 1
             call_prompt = prompt
             if attempt == 1 and last_error:
                 call_prompt = (
@@ -105,7 +103,7 @@ def run_specialist(
                 )
                 for w_evt in buffered_warnings:
                     yield w_evt
-                state.llm_successes += 1
+                state.record_llm_success()
             except LLMCancelledError:
                 return
             except LLMError as exc:
@@ -138,7 +136,7 @@ def run_specialist(
             warn_msg = (
                 f"{agent_name} failed ({last_error or 'budget exhausted'}); continuing with partial results."
             )
-            state.warnings.append(warn_msg)
+            state.add_warning(warn_msg)
             yield make_event("warning", agent_name, warn_msg)
             break
 
