@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AGENT_GROUPS } from '../lib/reviewReducer'
+import './AgentTraceTab.css'
 
 const EVENT_BADGE_MAP = {
   started: { icon: '▶', label: 'start', className: 'evt-neutral' },
@@ -21,6 +22,7 @@ const STATUS_DISPLAY = {
   running: { label: 'Running', className: 'agent-status-running' },
   done: { label: 'Done', className: 'agent-status-done' },
   failed: { label: 'Failed', className: 'agent-status-failed' },
+  skipped: { label: 'Skipped (not in plan)', className: 'agent-status-skipped' },
 }
 
 function formatDuration(ms) {
@@ -165,6 +167,26 @@ export function AgentTraceTab({
               ))}
             </ul>
           )}
+        </div>
+      )}
+
+      {(state.detectedLanguage || (state.analyzerStatuses || []).length > 0) && (
+        <div className="trace-env-strip" aria-label="Language and analyzers">
+          {state.detectedLanguage && (
+            <span className="tag tag-accent">
+              Language: {state.detectedLanguage}
+            </span>
+          )}
+          {(state.analyzerStatuses || []).map((a) => (
+            <span
+              key={a.name}
+              className={`tag ${a.status === 'ran' ? 'tag-live' : 'tag-unverified'}`}
+              title={a.reason || undefined}
+            >
+              {a.name}: {a.status}
+              {a.status === 'skipped' && a.reason ? ` (${a.reason})` : ''}
+            </span>
+          ))}
         </div>
       )}
 

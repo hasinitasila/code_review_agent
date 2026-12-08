@@ -101,14 +101,14 @@ def run_verifier(
             f"Reviewed {filename} ({total_lines} lines) with static analysis and specialist agents. "
             "No actionable bugs, security risks, performance hotspots, or style issues were detected."
         )
-    elif state.budget_exhausted() or state.review_timed_out():
+    elif not state.try_reserve_llm_call():
         reason = (
             f"LLM call budget ({state.max_llm_calls}) reached"
             if state.budget_exhausted()
             else f"review timeout ({state.review_timeout_seconds}s) reached"
         )
         warn_msg = f"Verifier LLM skipped ({reason}); applying deterministic deduplication."
-        state.warnings.append(warn_msg)
+        state.add_warning(warn_msg)
         state.mark_agent_failed("verifier")
         yield make_event("warning", "verifier", warn_msg)
         result_findings, merged_count = merge_duplicate_findings(candidate_findings)
@@ -117,8 +117,6 @@ def run_verifier(
             f"after deterministic deduplication ({merged_count} duplicate(s) merged)."
         )
     else:
-        state.llm_calls_used += 1
-        state.llm_attempts += 1
         system, prompt = build_verifier_prompts(
             filename=filename,
             total_lines=total_lines,
@@ -137,7 +135,7 @@ def run_verifier(
             )
             for w_evt in buffered_warnings:
                 yield w_evt
-            state.llm_successes += 1
+            state.record_llm_success()
             raw_verified = [
                 Finding(
                     id=item.id or f"verified-{idx}",

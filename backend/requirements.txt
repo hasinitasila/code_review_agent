@@ -6,3 +6,4 @@ google-genai
 ruff
 bandit
 pytest
+httpx>=0.27.0,<1.0

@@ -10,10 +10,16 @@ FindingSource = Literal[
     "llm",
     "ruff",
     "bandit",
+    "eslint",
+    "semgrep",
     "ruff+bandit",
     "ruff+llm",
     "bandit+llm",
     "ruff+bandit+llm",
+    "eslint+llm",
+    "semgrep+llm",
+    "eslint+semgrep",
+    "eslint+semgrep+llm",
 ]
 ReviewMode = Literal["code", "diff"]
 
@@ -65,6 +71,10 @@ class ConfigStatusResponse(BaseModel):
     mock_mode: bool
     key_configured: bool
     max_code_chars: int = 20000
+    max_files_per_batch: int = 10
+    max_zip_bytes: int = 2000000
+    max_llm_calls_per_batch: int = 40
+    github_fetch_enabled: bool = True
 
 
 class LLMTestRequest(BaseModel):
@@ -114,3 +124,130 @@ class SampleDetail(SampleSummary):
     """Demo sample metadata together with its source content."""
 
     content: str
+
+
+class HistorySettings(BaseModel):
+    """User privacy preferences for persisted review history."""
+
+    store_code: bool = True
+
+
+class ReviewSummaryRecord(BaseModel):
+    """Lightweight review history entry returned by GET /reviews."""
+
+    id: str
+    created_at: str
+    filename: str
+    language: str
+    mode: str
+    code_hash: str
+    stored_code: bool
+    degraded: bool
+    duration_ms: int
+    model: str
+    provider: str
+    finding_count: int
+    counts_by_severity: dict[str, int] = Field(default_factory=dict)
+
+
+class ReviewListResponse(BaseModel):
+    """Paginated list of saved review summaries."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[ReviewSummaryRecord] = Field(default_factory=list)
+
+
+class ReviewDetailRecord(ReviewSummaryRecord):
+    """Full saved review record including result, optional trace, and optional code."""
+
+    code: Optional[str] = None
+    result: ReviewResult
+    trace: Optional[list[AgentEvent]] = None
+
+
+class DeleteReviewResponse(BaseModel):
+    """Response after deleting one or more saved reviews."""
+
+    deleted: int
+
+
+class ExtractedFileItem(BaseModel):
+    """A single file extracted from a Zip archive or fetched from GitHub."""
+
+    path: str
+    language: str
+    mode: ReviewMode = "code"
+    size: int
+    content: str
+
+
+class SkippedFileItem(BaseModel):
+    """A file skipped during extraction, fetch, or batch estimation."""
+
+    path: str
+    reason: str
+
+
+class ExtractZipResponse(BaseModel):
+    """Response from POST /files/extract-zip."""
+
+    files: list[ExtractedFileItem] = Field(default_factory=list)
+    skipped: list[SkippedFileItem] = Field(default_factory=list)
+    totals: dict[str, int] = Field(default_factory=dict)
+
+
+class GitHubFetchRequest(BaseModel):
+    """Request body for POST /files/fetch-github."""
+
+    url: str = Field(..., min_length=1)
+
+
+class GitHubFetchResponse(BaseModel):
+    """Response from POST /files/fetch-github."""
+
+    files: list[ExtractedFileItem] = Field(default_factory=list)
+    skipped: list[SkippedFileItem] = Field(default_factory=list)
+
+
+class BatchFileInput(BaseModel):
+    """Input file item for batch estimate or batch stream."""
+
+    path: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=1)
+    language: Optional[str] = None
+    mode: Optional[ReviewMode] = None
+
+
+class BatchReviewRequest(BaseModel):
+    """Request payload for POST /review/batch/estimate and /review/batch/stream."""
+
+    files: list[BatchFileInput] = Field(..., min_length=1)
+
+
+class BatchEstimateResponse(BaseModel):
+    """Server-validated cost and limit estimate for a batch review."""
+
+    file_count: int
+    total_chars: int
+    estimated_calls_per_file: list[dict[str, Any]] = Field(default_factory=list)
+    total_estimated_llm_calls: int
+    max_llm_calls_per_batch: int
+    estimated_seconds: float
+    skipped: list[SkippedFileItem] = Field(default_factory=list)
+    valid: bool = True
+
+
+class BatchReportFileResult(BaseModel):
+    """Single file result item passed to POST /reports/batch."""
+
+    path: str
+    result: ReviewResult
+
+
+class BatchReportRequest(BaseModel):
+    """Request payload for POST /reports/batch."""
+
+    format: Literal["md", "sarif", "json"]
+    results: list[BatchReportFileResult] = Field(default_factory=list)

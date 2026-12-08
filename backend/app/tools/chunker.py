@@ -1,6 +1,8 @@
 import ast
 from typing import Any
 
+from app.tools.js_ts_parser import scan_js_ts_structure
+from app.tools.language import normalize_language
 from app.tools.static_analysis import is_python_target
 
 
@@ -94,6 +96,10 @@ def chunk_code(
         except SyntaxError:
             pass
 
+    norm_lang = normalize_language(language)
+    if norm_lang in {"javascript", "typescript"}:
+        return _chunk_js_ts(lines, code, max_chars=max_chars)
+
     return _split_line_blocks(
         lines,
         base_start_line=1,
@@ -101,6 +107,64 @@ def chunk_code(
         label_prefix="block",
         overlap_lines=3,
     )
+
+
+def _chunk_js_ts(
+    lines: list[str],
+    code: str,
+    max_chars: int,
+) -> list[dict[str, Any]]:
+    scanned = scan_js_ts_structure(code)
+    raw_segments: list[tuple[int, int, str]] = scanned["top_segments"]
+    if not raw_segments:
+        return _split_line_blocks(
+            lines,
+            base_start_line=1,
+            max_chars=max_chars,
+            label_prefix="block",
+            overlap_lines=3,
+        )
+
+    segments: list[tuple[int, int, str]] = []
+    cursor = 1
+    total_lines = len(lines)
+    for start_line, end_line, label in raw_segments:
+        if start_line > cursor:
+            gap_text = _slice_lines(lines, cursor, start_line - 1)
+            if gap_text.strip():
+                segments.append((cursor, start_line - 1, "module_code"))
+        segments.append((start_line, end_line, label))
+        cursor = end_line + 1
+
+    if cursor <= total_lines:
+        tail_text = _slice_lines(lines, cursor, total_lines)
+        if tail_text.strip():
+            segments.append((cursor, total_lines, "module_code"))
+
+    chunks: list[dict[str, Any]] = []
+    for start_line, end_line, label in segments:
+        text = _slice_lines(lines, start_line, end_line)
+        if len(text) <= max_chars:
+            chunks.append(
+                {
+                    "start_line": start_line,
+                    "end_line": end_line,
+                    "text": text,
+                    "label": label,
+                }
+            )
+        else:
+            seg_lines = lines[start_line - 1 : end_line]
+            chunks.extend(
+                _split_line_blocks(
+                    seg_lines,
+                    base_start_line=start_line,
+                    max_chars=max_chars,
+                    label_prefix=label,
+                    overlap_lines=3,
+                )
+            )
+    return chunks
 
 
 def _chunk_python_ast(

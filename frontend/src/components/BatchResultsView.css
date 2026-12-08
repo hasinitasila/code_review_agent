@@ -1,0 +1,115 @@
+.batch-results-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .batch-results-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.batch-file-tree {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
+  background: var(--surface-subtle);
+}
+
+.batch-tree-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.batch-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.batch-tree-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  padding: 0.45rem 0.55rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.batch-tree-item.active {
+  border-color: var(--brand-primary);
+  background: var(--brand-subtle);
+}
+
+.batch-tree-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.batch-tree-path {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.batch-tree-meta {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+
+.batch-status-done {
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+}
+
+.batch-status-running {
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+
+.batch-status-failed {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-text);
+}
+
+.batch-status-skipped {
+  background: var(--status-warning-bg);
+  color: var(--status-warning-text);
+}
+
+.batch-detail-pane {
+  min-width: 0;
+}
+
+.batch-summary-section {
+  margin-top: var(--space-3);
+}
+
+.batch-summary-section h3 {
+  margin: 0 0 0.35rem;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.batch-summary-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}

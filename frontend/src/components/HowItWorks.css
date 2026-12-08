@@ -1,0 +1,80 @@
+.how-it-works {
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  padding: 0.65rem var(--space-4);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color var(--transition-base),
+    border-color var(--transition-base);
+}
+
+.how-it-works-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.how-it-works-caption {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.how-toggle-btn {
+  border: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  padding: 0.28rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.how-toggle-btn:hover {
+  background: var(--brand-subtle);
+  border-color: var(--brand-border);
+  color: var(--brand-text);
+}
+
+.pipeline-steps-grid {
+  list-style: none;
+  margin: var(--space-3) 0 0.2rem;
+  padding: var(--space-3) 0 0;
+  border-top: 1px solid var(--border-divider);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.6rem;
+}
+
+.pipeline-step-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0.55rem 0.7rem;
+}
+
+.pipeline-step-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 0.18rem;
+}
+
+.pipeline-step-detail {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.how-risk-note {
+  margin: 0.6rem 0 0.15rem;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}

@@ -15,12 +15,22 @@ env/
 
 # Node
 node_modules/
+backend/tools/eslint/.tmp_runs/
 dist/
 dist-ssr/
 *.local
 
 # Local package caches on D drive
 .cache/
+
+# SQLite review history database
+backend/data/
+*.db
+
+# Eval results (keep only the mock baseline)
+evals/results/*
+!evals/results/baseline_mock.md
+!evals/results/baseline_mock.json
 
 # IDE & OS
 .vscode/

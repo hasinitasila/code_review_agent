@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 from app.tools.chunker import chunk_code
 from app.tools.diff_parser import parse_unified_diff
+from app.tools.js_ts_parser import scan_js_ts_structure
+from app.tools.language import normalize_language
 from app.tools.static_analysis import is_python_target, run_bandit, run_ruff
 
 _CONTROL_FLOW_NODES = (
@@ -38,14 +40,40 @@ def get_code_metrics(
     line_count = len(lines)
     non_empty = sum(1 for line in lines if line.strip())
 
-    if not is_python_target(filename=None, language=language) or not code.strip():
+    if not code.strip():
         return {
             "line_count": line_count,
             "non_empty_line_count": non_empty,
             "function_count": 0,
             "longest_function": None,
             "max_nesting_depth": 0,
-            "syntax_valid": is_python_target(filename=None, language=language),
+            "syntax_valid": True,
+        }
+
+    norm_lang = normalize_language(language)
+    if norm_lang in {"javascript", "typescript"}:
+        scanned = scan_js_ts_structure(code)
+        js_funcs = scanned["functions"]
+        longest_js = (
+            max(js_funcs, key=lambda fn: fn["line_count"]) if js_funcs else None
+        )
+        return {
+            "line_count": line_count,
+            "non_empty_line_count": non_empty,
+            "function_count": len(js_funcs),
+            "longest_function": longest_js,
+            "max_nesting_depth": scanned["max_nesting_depth"],
+            "syntax_valid": scanned["syntax_valid"],
+        }
+
+    if not is_python_target(filename=None, language=language):
+        return {
+            "line_count": line_count,
+            "non_empty_line_count": non_empty,
+            "function_count": 0,
+            "longest_function": None,
+            "max_nesting_depth": 0,
+            "syntax_valid": True,
         }
 
     try:

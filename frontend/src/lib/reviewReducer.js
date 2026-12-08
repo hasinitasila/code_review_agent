@@ -49,6 +49,8 @@ export const initialReviewState = {
   status: 'idle', // 'idle' | 'running' | 'done' | 'cancelled' | 'error'
   sourceLabel: '',
   meta: null,
+  detectedLanguage: null,
+  analyzerStatuses: [],
   events: [],
   agents: createInitialAgents(),
   plan: null,
@@ -155,6 +157,34 @@ export function reviewReducer(state, action) {
             : 'Replay (recorded)'),
       }
 
+    case 'LOAD_SAVED': {
+      const savedTrace = Array.isArray(action.trace) ? action.trace : []
+      let nextState = {
+        ...initialReviewState,
+        agents: createInitialAgents(),
+        status: 'done',
+        sourceLabel: action.sourceLabel || 'Saved review',
+      }
+      for (const evt of savedTrace) {
+        if (evt && evt.type) {
+          nextState = reviewReducer(nextState, {
+            type: evt.type,
+            payload: evt,
+          })
+        }
+      }
+      if (action.result) {
+        nextState = reviewReducer(nextState, {
+          type: 'result',
+          payload: action.result,
+        })
+      }
+      return {
+        ...nextState,
+        sourceLabel: action.sourceLabel || 'Saved review',
+      }
+    }
+
     case 'CANCEL_REVIEW':
       return {
         ...state,
@@ -198,33 +228,58 @@ export function reviewReducer(state, action) {
       const agents = appendAgentEvent(state.agents, payload, 'running', {
         durationMs: sumDuration(prevDur, payload?.duration_ms),
       })
+      const analyzerName = payload?.data?.analyzer
+      const analyzerStatuses = analyzerName
+        ? [
+            ...state.analyzerStatuses.filter((a) => a.name !== analyzerName),
+            {
+              name: analyzerName,
+              status: payload?.data?.status || (payload?.data?.ok ? 'ran' : 'skipped'),
+              reason: payload?.data?.reason || '',
+            },
+          ]
+        : state.analyzerStatuses
       return {
         ...state,
         events: [...state.events, payload],
         agents,
+        analyzerStatuses,
       }
     }
 
     case 'thinking': {
       const agents = appendAgentEvent(state.agents, payload, 'running')
+      const detectedLanguage =
+        payload?.data?.detected_language || state.detectedLanguage
       return {
         ...state,
         events: [...state.events, payload],
         agents,
+        detectedLanguage,
       }
     }
 
     case 'plan': {
       const agents = appendAgentEvent(state.agents, payload, 'done')
       const planData = payload?.data || {}
+      const plannedSpecialists = Array.isArray(planData.specialists)
+        ? planData.specialists
+        : []
+      const plannedSet = new Set(plannedSpecialists)
+      for (const specKey of ALLOWED_PLAN_TARGETS) {
+        if (!plannedSet.has(specKey) && agents[specKey]?.status === 'waiting') {
+          agents[specKey] = {
+            ...agents[specKey],
+            status: 'skipped',
+          }
+        }
+      }
       return {
         ...state,
         events: [...state.events, payload],
         agents,
         plan: {
-          specialists: Array.isArray(planData.specialists)
-            ? planData.specialists
-            : [],
+          specialists: plannedSpecialists,
           chunkIndices: Array.isArray(planData.chunk_indices)
             ? planData.chunk_indices
             : [],
