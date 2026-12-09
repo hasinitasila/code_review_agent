@@ -14,7 +14,8 @@ RUFF_RULES = "E,W,F,B,S,PERF"
 _PYTHON_EXTENSIONS = {".py", ".pyi", ""}
 _STYLE_F_RULES = {"F401", "F841", "F541"}
 _HIGH_SEVERITY_F_RULES = {"F821", "F823", "F831"}
-_MEDIUM_SEVERITY_S_RULES = {"S101", "S110", "S112", "S311", "S603", "S607"}
+_LOW_SEVERITY_S_RULES = {"S101", "S311", "S404", "S603", "S607"}
+_MEDIUM_SEVERITY_S_RULES = {"S105", "S106", "S107", "S108", "S110", "S112"}
 
 
 def is_python_target(filename: str | None, language: str | None) -> bool:
@@ -66,10 +67,14 @@ def _safe_temp_filename(filename: str) -> str:
 def _map_ruff_rule(code: str) -> tuple[Category, Severity]:
     upper = (code or "").upper()
     if upper.startswith("S"):
+        if upper in _LOW_SEVERITY_S_RULES:
+            return "security", "low"
         severity: Severity = "medium" if upper in _MEDIUM_SEVERITY_S_RULES else "high"
         return "security", severity
     if upper.startswith("PERF"):
         return "performance", "medium"
+    if upper == "B007":
+        return "style", "low"
     if upper.startswith("B"):
         return "bug", "medium"
     if upper == "E722":

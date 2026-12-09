@@ -37,6 +37,10 @@ export function planFixes(code = '', findings = []) {
   }
 
   findings.forEach((finding, index) => {
+    if (finding?.fix_validated === false) {
+      skipped.push({ finding, reason: 'Suggested fix failed validation' })
+      return
+    }
     const fixed = finding?.fixed_code
     if (typeof fixed !== 'string' || !fixed.trim()) {
       skipped.push({ finding, reason: 'No fixed_code provided' })

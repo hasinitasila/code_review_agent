@@ -6,6 +6,20 @@ from app.agent.events import AgentEvent
 
 Category = Literal["bug", "security", "performance", "style"]
 Severity = Literal["critical", "high", "medium", "low", "info"]
+Confidence = Literal["high", "medium", "low"]
+Verdict = Literal["confirmed", "likely", "uncertain"]
+FindingTag = Literal[
+    "auth",
+    "authz",
+    "sql",
+    "input-validation",
+    "error-handling",
+    "concurrency",
+    "resource-leak",
+    "deps-config",
+    "maintainability",
+    "api-design",
+]
 FindingSource = Literal[
     "llm",
     "ruff",
@@ -46,12 +60,29 @@ class Finding(BaseModel):
     suggestion: str
     fixed_code: Optional[str] = None
     source: FindingSource = "llm"
+    evidence: Optional[str] = None
+    confidence: Optional[Confidence] = None
+    impact: Optional[str] = None
+    verdict: Optional[Verdict] = None
+    fix_validated: Optional[bool] = None
+    tags: list[FindingTag] = Field(default_factory=list)
+
+
+class ReviewCoverage(BaseModel):
+    """Chunk and character coverage metadata for a review run."""
+
+    chunks_total: int
+    chunks_reviewed: int
+    chars_total: int
+    chars_reviewed: int
+    truncated: bool = False
 
 
 class ReviewResult(BaseModel):
     """Aggregated review output containing findings, summary, counts, and budget metadata."""
 
     findings: list[Finding] = Field(default_factory=list)
+    uncertain_findings: list[Finding] = Field(default_factory=list)
     summary: str
     counts_by_severity: dict[str, int] = Field(default_factory=dict)
     counts_by_category: dict[str, int] = Field(default_factory=dict)
@@ -61,6 +92,8 @@ class ReviewResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     degraded: bool = False
     failed_agents: list[str] = Field(default_factory=list)
+    run_id: Optional[str] = None
+    coverage: Optional[ReviewCoverage] = None
 
 
 class ConfigStatusResponse(BaseModel):
@@ -251,3 +284,73 @@ class BatchReportRequest(BaseModel):
 
     format: Literal["md", "sarif", "json"]
     results: list[BatchReportFileResult] = Field(default_factory=list)
+
+
+class LLMCallMetricRecord(BaseModel):
+    """Persisted per-LLM-call telemetry row (no prompts, code, or keys)."""
+
+    id: int
+    run_id: str
+    agent: str
+    category: Optional[str] = None
+    model: str
+    language: str
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    latency_ms: int
+    success: bool
+    error_type: Optional[str] = None
+    retry_count: int = 0
+    created_at: str
+
+
+class ReviewRunMetricRecord(BaseModel):
+    """Persisted review-run telemetry summary."""
+
+    run_id: str
+    started_at: str
+    filename: str
+    language: str
+    mode: str
+    model: str
+    status: str
+    degraded: bool
+    duration_ms: int
+    llm_calls: int
+    chunks_total: int
+    chunks_reviewed: int
+    findings_candidates: int
+    findings_retained: int
+    findings_merged: int
+    findings_rejected: int
+    est_cost: Optional[float] = None
+
+
+class MetricsRunListResponse(BaseModel):
+    """Paginated list of review run metrics."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[ReviewRunMetricRecord] = Field(default_factory=list)
+
+
+class MetricsRunDetailResponse(BaseModel):
+    """Single review run metric together with its LLM call rows."""
+
+    run: ReviewRunMetricRecord
+    calls: list[LLMCallMetricRecord] = Field(default_factory=list)
+
+
+class StatsSummaryResponse(BaseModel):
+    """Aggregate review and LLM telemetry summary."""
+
+    total_runs: int
+    findings_by_severity: dict[str, int] = Field(default_factory=dict)
+    findings_by_category: dict[str, int] = Field(default_factory=dict)
+    avg_duration_ms: float = 0.0
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    failure_rate: float = 0.0
+    retry_rate: float = 0.0
+    avg_latency_ms_by_agent: dict[str, float] = Field(default_factory=dict)

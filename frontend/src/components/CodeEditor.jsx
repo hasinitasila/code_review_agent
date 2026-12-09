@@ -36,10 +36,14 @@ export function CodeEditor({
   findings = [],
   highlightedRange = null,
   onSelectFinding,
+  wrapLines = false,
+  showWhitespace = false,
+  fontSize = 13,
+  lineNumberStart = 1,
 }) {
   const effectiveLanguage = inferEditorLanguage(language, detectedLanguage, filename)
   return (
-    <div className="editor-frame">
+    <div className={`editor-frame ${wrapLines ? 'editor-wrap-lines' : ''}`}>
       <Suspense
         fallback={
           <textarea
@@ -51,6 +55,8 @@ export function CodeEditor({
             onChange={(e) => onChange?.(e.target.value)}
             placeholder={placeholder}
             spellCheck={false}
+            style={{ fontSize: `${fontSize}px`, whiteSpace: wrapLines ? 'pre-wrap' : 'pre' }}
+          data-line-number-start={lineNumberStart}
           />
         }
       >
@@ -66,6 +72,10 @@ export function CodeEditor({
           findings={findings}
           highlightedRange={highlightedRange}
           onSelectFinding={onSelectFinding}
+          wrapLines={wrapLines}
+          showWhitespace={showWhitespace}
+          fontSize={fontSize}
+          lineNumberStart={lineNumberStart}
         />
       </Suspense>
     </div>

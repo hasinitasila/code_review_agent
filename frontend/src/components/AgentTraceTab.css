@@ -270,3 +270,77 @@
   line-height: 1.4;
   word-break: break-word;
 }
+
+.review-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  list-style: none;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-subtle);
+}
+
+.review-step {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 0 auto;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.review-step:not(:last-child)::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  min-width: 12px;
+  margin: 0 0.5rem;
+  background: var(--border-default);
+}
+
+.review-step-marker {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border: 1px solid var(--border-default);
+  border-radius: 50%;
+  background: var(--surface-card);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.review-step-done {
+  color: var(--status-success-text);
+}
+
+.review-step-done .review-step-marker {
+  border-color: var(--status-success-dot);
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+}
+
+.review-step-active {
+  color: var(--brand-text);
+  font-weight: 700;
+}
+
+.review-step-active .review-step-marker {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+}
+
+.trace-idle-indicator {
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}

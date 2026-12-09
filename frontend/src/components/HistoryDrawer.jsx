@@ -28,6 +28,7 @@ export function HistoryDrawer({
   isOpen,
   onClose,
   returnFocusRef,
+  inline = false,
   items,
   total,
   loading,
@@ -56,7 +57,7 @@ export function HistoryDrawer({
   const [compareError, setCompareError] = useState('')
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || inline) {
       return undefined
     }
     closeBtnRef.current?.focus()
@@ -90,9 +91,9 @@ export function HistoryDrawer({
       document.removeEventListener('keydown', handleKeyDown)
       triggerEl?.focus?.()
     }
-  }, [isOpen, onClose, returnFocusRef])
+  }, [inline, isOpen, onClose, returnFocusRef])
 
-  if (!isOpen) {
+  if (!isOpen && !inline) {
     return null
   }
 
@@ -145,22 +146,8 @@ export function HistoryDrawer({
     }
   }
 
-  return (
-    <div
-      className="history-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose()
-        }
-      }}
-    >
-      <aside
-        ref={drawerRef}
-        className="history-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Review history"
-      >
+  const content = (
+    <>
         <div className="history-drawer-header">
           <div>
             <h2 className="history-drawer-title">Review history</h2>
@@ -168,15 +155,17 @@ export function HistoryDrawer({
               {total} saved review{total === 1 ? '' : 's'}
             </p>
           </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className="btn-secondary btn-compact"
-            aria-label="Close history"
-            onClick={onClose}
-          >
-            Close
-          </button>
+          {!inline && (
+            <button
+              ref={closeBtnRef}
+              type="button"
+              className="btn-secondary btn-compact"
+              aria-label="Close history"
+              onClick={onClose}
+            >
+              Close
+            </button>
+          )}
         </div>
 
         <div className="history-privacy-box">
@@ -514,6 +503,34 @@ export function HistoryDrawer({
             </div>
           )}
         </div>
+    </>
+  )
+
+  if (inline) {
+    return (
+      <section className="panel history-inline-panel" aria-label="Review history">
+        {content}
+      </section>
+    )
+  }
+
+  return (
+    <div
+      className="history-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose()
+        }
+      }}
+    >
+      <aside
+        ref={drawerRef}
+        className="history-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Review history"
+      >
+        {content}
       </aside>
     </div>
   )

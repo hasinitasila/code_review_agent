@@ -6,7 +6,7 @@ import threading
 import time
 from typing import Callable, Iterator, Optional, TypeVar
 
-from app.llm.base import LLMCancelledError, LLMError, LLMTimeoutError, is_transient_error
+from app.llm.base import LLMCancelledError, LLMTimeoutError, is_transient_error
 
 R = TypeVar("R")
 
@@ -20,6 +20,8 @@ class RetryRuntimeContext:
     cancel_event: Optional[threading.Event] = None
     on_warning: Optional[Callable[[str], None]] = None
     on_rate_limit: Optional[Callable[[float], None]] = None
+    on_usage: Optional[Callable[[Optional[int], Optional[int]], None]] = None
+    on_retry: Optional[Callable[[int], None]] = None
     deadline_monotonic: Optional[float] = None
     sleep_fn: Optional[Callable[[float], None]] = None
 
@@ -41,6 +43,8 @@ def retry_context(
     cancel_event: Optional[threading.Event] = None,
     on_warning: Optional[Callable[[str], None]] = None,
     on_rate_limit: Optional[Callable[[float], None]] = None,
+    on_usage: Optional[Callable[[Optional[int], Optional[int]], None]] = None,
+    on_retry: Optional[Callable[[int], None]] = None,
     deadline_monotonic: Optional[float] = None,
     sleep_fn: Optional[Callable[[float], None]] = None,
 ) -> Iterator[None]:
@@ -52,6 +56,8 @@ def retry_context(
         on_rate_limit=(
             on_rate_limit if on_rate_limit is not None else current.on_rate_limit
         ),
+        on_usage=on_usage if on_usage is not None else current.on_usage,
+        on_retry=on_retry if on_retry is not None else current.on_retry,
         deadline_monotonic=(
             deadline_monotonic
             if deadline_monotonic is not None
@@ -170,6 +176,9 @@ def run_with_transient_retry(
 
             if status_code in (429, 503) and ctx.on_rate_limit is not None:
                 ctx.on_rate_limit(wait_seconds)
+
+            if ctx.on_retry is not None:
+                ctx.on_retry(attempt + 1)
 
             _sleep_or_cancel(wait_seconds, eff_cancel, eff_sleep)
 

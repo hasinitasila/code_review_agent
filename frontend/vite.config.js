@@ -40,6 +40,18 @@ export default defineConfig({
         target: PROXY_TARGET,
         changeOrigin: true,
       },
+      '/stats': {
+        target: PROXY_TARGET,
+        changeOrigin: true,
+      },
+      '/metrics': {
+        target: PROXY_TARGET,
+        changeOrigin: true,
+      },
+      '/tools': {
+        target: PROXY_TARGET,
+        changeOrigin: true,
+      },
     },
   },
   test: {

@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { useReviewHistory } from '../hooks/useReviewHistory'
 import { compareReviews } from '../lib/compareReviews'
-import { waitForCodeMirrorReady } from './helpers/editorTestHelper'
 
 const SAMPLE_LIST = [
   {
@@ -190,7 +189,7 @@ describe('Step 11 compareReviews, history hook, drawer, and read-only view', () 
   })
 
   // CodeMirror mounts and measures slowly in jsdom; this long test needs more than the 5s default.
-  it('opens HistoryDrawer, supports Escape + focus return, delete confirmation, and read-only view', async () => {
+  it('navigates to History page, supports delete confirmation, and read-only saved view', async () => {
     let deletedCalled = false
     vi.stubGlobal(
       'fetch',
@@ -238,45 +237,37 @@ describe('Step 11 compareReviews, history hook, drawer, and read-only view', () 
       }),
     )
 
+    window.location.hash = '#/'
     render(<App />)
     await screen.findByText('Backend connected')
-    await waitForCodeMirrorReady('Source code')
 
-    const historyBtn = screen.getByRole('button', { name: 'History' })
-    fireEvent.click(historyBtn)
+    const historyLink = screen.getByRole('link', { name: 'History' })
+    fireEvent.click(historyLink)
 
-    const dialog = await screen.findByRole('dialog', { name: 'Review history' })
-    expect(dialog).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'Review history' }),
+    ).toBeInTheDocument()
     expect(await screen.findByText('app.py')).toBeInTheDocument()
 
-    // Escape closes and returns focus to History button
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: 'Review history' })).not.toBeInTheDocument()
-    })
-    expect(document.activeElement).toBe(historyBtn)
-
-    // Re-open and test Open saved review (read-only banner)
-    fireEvent.click(historyBtn)
-    await screen.findByText('app.py')
+    // Test Open saved review (navigates to /reviews/:id read-only view)
     fireEvent.click(screen.getByRole('button', { name: 'Open' }))
 
     expect(
-      await screen.findByText(/Viewing saved review from/i),
+      await screen.findByText(/Saved review · .* · Read only/i),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/Source code was not stored for this review/i),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Back to live' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New review' })).toBeInTheDocument()
 
     // Exit read-only mode
-    fireEvent.click(screen.getByRole('button', { name: 'Back to live' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New review' }))
     expect(
-      screen.queryByText(/Viewing saved review from/i),
+      screen.queryByText(/Saved review · .* · Read only/i),
     ).not.toBeInTheDocument()
 
-    // Re-open and test in-page delete confirmation
-    fireEvent.click(historyBtn)
+    // Return to History and test in-page delete confirmation
+    fireEvent.click(screen.getByRole('link', { name: 'History' }))
     await screen.findByText('app.py')
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))

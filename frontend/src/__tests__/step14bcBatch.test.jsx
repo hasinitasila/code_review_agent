@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { BatchResultsView } from '../components/BatchResultsView'
@@ -573,7 +573,9 @@ describe('App batch Stop integration', () => {
       return Promise.resolve(new Response('{}', { status: 200 }))
     })
 
+    window.location.hash = '#/'
     render(<App />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('link', { name: 'New review' }))
     await waitForCodeMirrorReady()
 
     fireEvent.click(screen.getByRole('button', { name: 'Zip upload' }))

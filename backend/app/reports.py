@@ -49,36 +49,67 @@ def to_markdown(result: ReviewResult, filename: str = "snippet.py") -> str:
         ]
     )
 
-    if not result.findings:
+    if not result.findings and not result.uncertain_findings:
         lines.append("No issues found.")
         return "\n".join(lines) + "\n"
 
-    for item in result.findings:
-        if item.line_start:
-            loc = (
-                f"Lines {item.line_start}-{item.line_end}"
-                if item.line_end and item.line_end != item.line_start
-                else f"Line {item.line_start}"
-            )
-        else:
-            loc = "File-level"
+    if not result.findings:
+        lines.extend(["No confirmed or likely issues found.", ""])
+    else:
+        for item in result.findings:
+            lines.extend(_format_markdown_finding(item))
 
-        lines.extend(
-            [
-                f"### [{item.severity.upper()}] {item.title}",
-                "",
-                f"- **Category:** {item.category} · **Location:** {loc} · **Source:** {item.source}",
-                "",
-                item.description,
-                "",
-                f"**Suggestion:** {item.suggestion}",
-                "",
-            ]
-        )
-        if item.fixed_code:
-            lines.extend(["```", item.fixed_code, "```", ""])
+    if result.uncertain_findings:
+        lines.extend(["## Uncertain Findings (Appendix)", ""])
+        for item in result.uncertain_findings:
+            lines.extend(_format_markdown_finding(item))
 
     return "\n".join(lines)
+
+
+def _format_markdown_finding(item: Any) -> list[str]:
+    if item.line_start:
+        loc = (
+            f"Lines {item.line_start}-{item.line_end}"
+            if item.line_end and item.line_end != item.line_start
+            else f"Line {item.line_start}"
+        )
+    else:
+        loc = "File-level"
+
+    out = [
+        f"### [{item.severity.upper()}] {item.title}",
+        "",
+        f"- **Category:** {item.category} · **Location:** {loc} · **Source:** {item.source}",
+        "",
+        item.description,
+        "",
+        f"**Suggestion:** {item.suggestion}",
+        "",
+    ]
+    if item.fixed_code:
+        out.extend(["```", item.fixed_code, "```", ""])
+    return out
+
+
+def to_patch(result: ReviewResult, filename: str = "snippet.py", original_code: str = "") -> str:
+    """Export validated fixes as a unified-style patch, excluding fix_validated=False."""
+    lines = original_code.splitlines() if original_code else []
+    hunks: list[str] = []
+    for item in result.findings:
+        if not item.fixed_code or item.fix_validated is False or item.line_start is None:
+            continue
+        start = max(1, item.line_start)
+        end = max(start, item.line_end or start)
+        old_slice = lines[start - 1 : end] if lines else []
+        new_slice = item.fixed_code.splitlines()
+        hunk_lines = [f"@@ -{start},{len(old_slice)} +{start},{len(new_slice)} @@"]
+        hunk_lines.extend(f"-{line}" for line in old_slice)
+        hunk_lines.extend(f"+{line}" for line in new_slice)
+        hunks.append("\n".join(hunk_lines))
+    if not hunks:
+        return ""
+    return "\n".join([f"--- a/{filename}", f"+++ b/{filename}", *hunks]) + "\n"
 
 
 def to_sarif(result: ReviewResult, filename: str = "snippet.py") -> dict[str, Any]:

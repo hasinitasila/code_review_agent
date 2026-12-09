@@ -13,6 +13,7 @@ export function BatchSourcePanel({
   onStopBatch,
   onClearBatch,
   onRetryBatch,
+  onEstimateChange,
 }) {
   const fileInputRef = useRef(null)
   const [dragOver, setDragOver] = useState(false)
@@ -32,10 +33,15 @@ export function BatchSourcePanel({
   const maxZipBytes = batchLimits?.maxZipBytes ?? 2_000_000
   const githubEnabled = batchLimits?.githubFetchEnabled !== false
 
+  function updateEstimate(next) {
+    setEstimate(next)
+    onEstimateChange?.(next)
+  }
+
   async function requestEstimate(filesList, chosenPaths) {
     const chosen = filesList.filter((f) => chosenPaths.includes(f.path))
     if (chosen.length === 0) {
-      setEstimate(null)
+      updateEstimate(null)
       return
     }
     setEstimating(true)
@@ -54,12 +60,12 @@ export function BatchSourcePanel({
       })
       if (res.ok) {
         const data = await res.json()
-        setEstimate(data)
+        updateEstimate(data)
       } else {
-        setEstimate(null)
+        updateEstimate(null)
       }
     } catch {
-      setEstimate(null)
+      updateEstimate(null)
     } finally {
       setEstimating(false)
     }
@@ -365,7 +371,7 @@ export function BatchSourcePanel({
             setExtractedFiles([])
             setSkippedFiles([])
             setSelectedPaths([])
-            setEstimate(null)
+            updateEstimate(null)
             setSourceError('')
             setQuotaConfirmed(false)
             onClearBatch()

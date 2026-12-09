@@ -78,3 +78,22 @@ Event types emitted during a review:
 ## Dev-Only Failure Simulation (`MOCK_FAIL_AGENTS`)
 
 For testing degraded reviews and retry warnings offline, set `MOCK_FAIL_AGENTS` in `backend/.env` (for example `MOCK_FAIL_AGENTS=security,style`). This setting is honored **only** when `LLM_PROVIDER=mock` (or when running in mock mode) and simulates HTTP 503 failures for the listed agents.
+
+---
+
+## Telemetry & Metrics Endpoints
+
+Every review generates a `run_id` (UUID4 hex), included in the `started` SSE event (`data.run_id`), on `ReviewResult.run_id`, and used as the saved review `id` in `reviews`. Run and per-call telemetry (`review_runs` and `llm_calls` tables; no prompts, code, responses, or keys) are persisted once per review.
+
+- `GET /metrics/runs?limit=20&offset=0`: Paginated list of `review_runs` records (newest first).
+- `GET /metrics/runs/{run_id}`: Single `review_runs` record plus its ordered `llm_calls` rows (`404` if missing, `400` if invalid UUID).
+- `GET /stats/summary`: Aggregate `total_runs`, `findings_by_severity`, `findings_by_category`, `avg_duration_ms`, `total_input_tokens`, `total_output_tokens`, `failure_rate`, `retry_rate`, and `avg_latency_ms_by_agent`.
+
+Deleting a review (`DELETE /reviews/{id}` or `DELETE /reviews?confirm=true`) cascades to `review_runs` and `llm_calls`. Optional `LLM_PRICE_INPUT_PER_MTOK` and `LLM_PRICE_OUTPUT_PER_MTOK` env vars populate `est_cost` when set (null otherwise).
+
+---
+
+## Grounded Verification & Coverage Fields
+
+- `Finding` optional fields: `evidence` (verbatim quote `<=3` lines), `confidence` (`high|medium|low`), `impact`, `verdict` (`confirmed|likely|uncertain`), `fix_validated` (`bool | null`), `tags` (`list[FindingTag]`, default `[]`).
+- `ReviewResult` optional/defaulted fields: `uncertain_findings` (default `[]`, excluded from severity/category counts and SARIF; included in JSON and Markdown appendix), `coverage` (`chunks_total`, `chunks_reviewed`, `chars_total`, `chars_reviewed`, `truncated`).

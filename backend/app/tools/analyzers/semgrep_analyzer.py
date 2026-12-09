@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -41,7 +42,8 @@ class SemgrepAnalyzer:
             return []
 
         CACHE_TMP_DIR.mkdir(parents=True, exist_ok=True)
-        safe_name = Path(filename or "snippet.py").name
+        raw_name = Path(filename or "snippet.py").name
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name).lstrip(".") or "snippet.py"
 
         try:
             with tempfile.TemporaryDirectory(dir=CACHE_TMP_DIR) as tmp_dir:

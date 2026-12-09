@@ -1,0 +1,213 @@
+.shell-layout {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  background: var(--surface-page);
+}
+
+.shell-sidebar {
+  width: 190px;
+  flex-shrink: 0;
+  background: var(--surface-card);
+  border-right: 1px solid var(--border-subtle);
+  padding: var(--space-5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0 var(--space-2);
+}
+
+.sidebar-collapse-btn {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.sidebar-link-icon {
+  display: inline-grid;
+  width: 22px;
+  place-items: center;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.sidebar-link-label {
+  flex: 1;
+  margin-left: var(--space-2);
+}
+
+.sidebar-is-collapsed .shell-sidebar {
+  width: 68px;
+  padding-inline: var(--space-2);
+}
+
+.sidebar-is-collapsed .sidebar-brand {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.sidebar-is-collapsed .sidebar-brand-name,
+.sidebar-is-collapsed .sidebar-link-label {
+  display: none;
+}
+
+.sidebar-is-collapsed .sidebar-brand .brand-mark {
+  display: none;
+}
+
+.sidebar-is-collapsed .sidebar-collapse-btn {
+  margin: 0;
+}
+
+.sidebar-is-collapsed .sidebar-link {
+  justify-content: center;
+  min-height: 42px;
+  padding-inline: 0;
+}
+
+.sidebar-is-collapsed .sidebar-link-icon {
+  width: 28px;
+}
+
+.sidebar-brand-name {
+  font-weight: 700;
+  font-size: var(--text-base);
+  color: var(--text-primary);
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.55rem 0.75rem;
+  min-height: 40px;
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.sidebar-link:hover {
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+
+.sidebar-link.active {
+  background: var(--brand-soft, rgba(59, 130, 246, 0.12));
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.sidebar-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--status-green, #22c55e);
+}
+
+.shell-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.shell-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow: auto;
+}
+
+@media (max-width: 900px) {
+  .shell-layout {
+    flex-direction: column;
+  }
+
+  .shell-sidebar {
+    width: 100%;
+    height: auto;
+    position: static;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: var(--space-3) var(--space-4);
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  .shell-layout.sidebar-is-collapsed .shell-sidebar {
+    width: 100%;
+  }
+
+  .shell-layout.sidebar-is-collapsed .sidebar-brand-name,
+  .shell-layout.sidebar-is-collapsed .sidebar-link-label {
+    display: block;
+  }
+
+  .shell-layout.sidebar-is-collapsed .sidebar-link {
+    justify-content: space-between;
+    padding-inline: 0.75rem;
+  }
+
+  .shell-layout.sidebar-is-collapsed .sidebar-link-label {
+    margin-left: var(--space-2);
+  }
+
+  .shell-layout.sidebar-is-collapsed .sidebar-brand .brand-mark {
+    display: grid;
+  }
+
+  .sidebar-collapse-btn {
+    margin-left: 0;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .shell-body {
+    height: auto;
+    min-height: 0;
+    flex: 1;
+  }
+
+  .app-shell {
+    padding: var(--space-3);
+  }
+}

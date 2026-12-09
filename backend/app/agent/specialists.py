@@ -21,6 +21,7 @@ def run_specialist(
     llm_client: LLMClient,
     state: ReviewRunState,
     collected_findings: list[Finding],
+    context_block: str = "",
 ) -> Iterator[AgentEvent]:
     """Run one specialist reviewer agent with a bounded tool loop."""
     agent_name = f"{category}_specialist"
@@ -32,8 +33,26 @@ def run_specialist(
         data={"category": category, "chunks_count": len(chunks)},
     )
 
+    chunk_ranges = [
+        (int(c.get("start_line") or 1), int(c.get("end_line") or c.get("start_line") or 1))
+        for c in chunks
+    ]
+
+    def _in_chunk_ranges(line_no: int | None) -> bool:
+        if line_no is None or not chunk_ranges:
+            return True
+        return any(start <= line_no <= end for start, end in chunk_ranges)
+
     category_static = [
-        item.model_dump() for item in static_findings if item.category == category
+        {
+            "line_start": item.line_start,
+            "line_end": item.line_end,
+            "severity": item.severity,
+            "title": item.title,
+            "source": item.source,
+        }
+        for item in static_findings
+        if item.category == category and _in_chunk_ranges(item.line_start)
     ]
     tool_observations: list[dict] = []
     tool_calls_done = 0
@@ -75,6 +94,7 @@ def run_specialist(
             tool_observations=tool_observations,
             max_tool_calls=MAX_TOOL_CALLS_PER_SPECIALIST,
             remaining_tool_calls=remaining_tools,
+            context_block=context_block,
         )
 
         turn_result: SpecialistTurn | None = None
@@ -191,6 +211,10 @@ def run_specialist(
                 suggestion=item.suggestion,
                 fixed_code=item.fixed_code,
                 source="llm",
+                evidence=item.evidence,
+                confidence=item.confidence,
+                impact=item.impact or None,
+                tags=list(item.tags),
             )
             specialist_findings.append(finding)
             yield make_event(

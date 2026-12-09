@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import {
@@ -110,10 +110,12 @@ describe('App full UI states and live streaming', () => {
 
   // CodeMirror mounts and measures slowly in jsdom; this long test needs more than the 5s default.
   it('covers empty state, sample loading, Mock & Gemini fixture replays, filters, and line highlight', async () => {
+    window.location.hash = '#/'
     render(<App />)
 
     expect(await screen.findByText('Backend connected')).toBeInTheDocument()
     expect(screen.getByText('Mock mode')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('link', { name: 'New review' }))
     expect(screen.getByText('0 / 20,000 chars')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run review' })).toBeDisabled()
 
@@ -126,12 +128,15 @@ describe('App full UI states and live streaming', () => {
 
     // Demo replay: Mock fixture
     vi.useFakeTimers()
+    fireEvent.click(screen.getByRole('button', { name: 'Review configuration' }))
     fireEvent.change(screen.getByLabelText('Demo fixture'), {
       target: { value: 'mock' },
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Review configuration' }))
     fireEvent.change(screen.getByLabelText('Replay speed'), {
       target: { value: '2' },
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Review configuration' }))
     fireEvent.click(screen.getByRole('button', { name: 'Load demo result' }))
     expect(screen.getByText('Replay (recorded)')).toBeInTheDocument()
 
@@ -139,15 +144,17 @@ describe('App full UI states and live streaming', () => {
       vi.advanceTimersByTime(10000)
     })
 
-    // How it works toggle and footer safety note
-    fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
+    // Help navigation, latest-review recovery, and footer safety note
+    fireEvent.click(screen.getByRole('link', { name: 'Help' }))
     expect(screen.getByText('1. Prepare')).toBeInTheDocument()
     expect(screen.getByText('6. Validation')).toBeInTheDocument()
     expect(
       screen.getByText(/analyzed statically as untrusted data and is never executed/i),
     ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }))
+    fireEvent.click(screen.getByRole('link', { name: 'View latest review' }))
 
-    fireEvent.click(screen.getByRole('tab', { name: /Findings/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Export ▾' }))
     expect(
       screen.getByRole('button', { name: 'Copy report as Markdown' }),
     ).toBeEnabled()
@@ -156,32 +163,34 @@ describe('App full UI states and live streaming', () => {
     expect(screen.getAllByText('bandit').length).toBeGreaterThan(0)
     expect(screen.getAllByText('llm').length).toBeGreaterThan(0)
 
-    const lineJumpBtn = screen.getByRole('button', {
-      name: /Highlight Line 2 in editor/i,
-    })
-    fireEvent.click(lineJumpBtn)
-    expect(
-      document.querySelectorAll('[data-highlighted-range="2-2"]').length,
-    ).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: /Possible hardcoded password/i }))
+    expect(document.querySelector('[data-highlighted-range="6-6"]')).toBeInTheDocument()
+    expect(screen.getByText(/In context · show full file/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Source under review/)).not.toBeInTheDocument()
 
     // Filter findings
     fireEvent.click(screen.getByRole('button', { name: 'high' }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: /Filters/i }))
     fireEvent.click(screen.getByRole('button', { name: 'security' }))
     fireEvent.change(screen.getByLabelText('Search findings'), {
       target: { value: 'SQL injection' },
     })
     expect(screen.getAllByRole('article')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.getAllByRole('article')).toHaveLength(14)
 
     // Demo replay: Gemini (recorded)
+    fireEvent.click(screen.getByRole('button', { name: 'Review configuration' }))
     fireEvent.change(screen.getByLabelText('Demo fixture'), {
       target: { value: 'gemini' },
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Review configuration' }))
     fireEvent.click(screen.getByRole('button', { name: 'Load demo result' }))
     await act(async () => {
       vi.advanceTimersByTime(25000)
     })
+    fireEvent.click(screen.getByRole('button', { name: 'View agent trace' }))
     expect(screen.getByText(/1 warning/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
     expect(
@@ -189,11 +198,16 @@ describe('App full UI states and live streaming', () => {
     ).toHaveLength(2)
 
     // Over-limit validation
+    fireEvent.click(screen.getByRole('button', { name: 'Edit code & re-run' }))
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByLabelText('Source code')).toBeInTheDocument()
     setEditorValue('a'.repeat(20001), 'Source code')
     expect(
       screen.getByText(/exceeds the 20,000 character limit/i),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run review' })).toBeDisabled()
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('link', { name: 'New review' }))
+    expect(getEditorValue('Source code')).toBe('')
   }, 20000)
 
   it('streams live review events, shows unverified findings then final verified result', async () => {
@@ -240,8 +254,10 @@ describe('App full UI states and live streaming', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
+    window.location.hash = '#/'
     render(<App />)
     await screen.findByText('Backend connected')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('link', { name: 'New review' }))
     await waitForCodeMirrorReady('Source code')
 
     // Label resolves to editable CodeMirror element both before and during a running review
@@ -271,7 +287,7 @@ describe('App full UI states and live streaming', () => {
     expect(
       screen.getByText(/Verifier merged 1 duplicate, dropped 0\./i),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Run review' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Edit code & re-run' })).toBeInTheDocument()
   })
 
   // Long multi-scenario test; CodeMirror and history UI make it slower than the 5s default.
@@ -329,8 +345,10 @@ describe('App full UI states and live streaming', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
+    window.location.hash = '#/'
     render(<App />)
     await screen.findByText('Backend connected')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('link', { name: 'New review' }))
     await waitForCodeMirrorReady('Source code')
 
     // 1. 413 inline error
@@ -381,7 +399,7 @@ describe('App full UI states and live streaming', () => {
     expect(await screen.findByText('Live partial bug')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
-    expect(await screen.findAllByText(/Review cancelled/i)).toHaveLength(2)
+    expect(await screen.findAllByText(/Review cancelled/i)).toHaveLength(1)
     expect(screen.getByText('Live partial bug')).toBeInTheDocument()
     void abortableReject
   }, 20000)

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { AgentTraceTab } from '../components/AgentTraceTab'
@@ -37,6 +37,7 @@ describe('Step 12 multi-language UI and trace', () => {
     )
 
     render(<App />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('link', { name: 'New review' }))
     await screen.findByText('Backend connected')
     expect(screen.getByRole('option', { name: 'Auto-detect' })).toHaveValue('auto')
   })

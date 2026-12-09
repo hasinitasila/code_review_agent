@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { AgentTraceTab } from '../components/AgentTraceTab'
@@ -60,6 +60,7 @@ describe('Backend status recovery and skipped specialist trace status', () => {
     )
 
     render(<App />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('link', { name: 'New review' }))
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50)

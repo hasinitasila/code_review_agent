@@ -80,6 +80,54 @@ def merge_finding_sources(src_a: str, src_b: str) -> FindingSource:
     return combined  # type: ignore[return-value]
 
 
+def merge_two_findings(existing: Finding, item: Finding) -> Finding:
+    """Merge two duplicate findings, combining sources and keeping best details/fix."""
+    best_severity = (
+        item.severity
+        if SEVERITY_ORDER[item.severity] < SEVERITY_ORDER[existing.severity]
+        else existing.severity
+    )
+    existing_has_static = _has_source(existing.source, "ruff") or _has_source(
+        existing.source, "bandit"
+    )
+    item_has_static = _has_source(item.source, "ruff") or _has_source(
+        item.source, "bandit"
+    )
+    if existing_has_static:
+        better_title = existing.title
+    elif item_has_static:
+        better_title = item.title
+    else:
+        better_title = (
+            item.title if len(item.title) > len(existing.title) else existing.title
+        )
+
+    confidence = existing.confidence or item.confidence
+    if existing.confidence and item.confidence:
+        order = {"high": 0, "medium": 1, "low": 2}
+        confidence = (
+            existing.confidence
+            if order[existing.confidence] <= order[item.confidence]
+            else item.confidence
+        )
+
+    merged_tags = list(dict.fromkeys([*(existing.tags or []), *(item.tags or [])]))
+    return existing.model_copy(
+        update={
+            "severity": best_severity,
+            "title": better_title,
+            "description": _pick_better_description(existing, item),
+            "suggestion": _pick_better_suggestion(existing, item),
+            "fixed_code": _pick_better_fixed_code(existing, item),
+            "source": merge_finding_sources(existing.source, item.source),
+            "evidence": existing.evidence or item.evidence,
+            "confidence": confidence,
+            "impact": existing.impact or item.impact,
+            "tags": merged_tags,
+        }
+    )
+
+
 def merge_duplicate_findings(findings: list[Finding]) -> tuple[list[Finding], int]:
     """Deterministically merge findings sharing category and close line numbers."""
     merged: list[Finding] = []
@@ -108,36 +156,6 @@ def merge_duplicate_findings(findings: list[Finding]) -> tuple[list[Finding], in
             continue
 
         merged_count += 1
-        existing = merged[matched_idx]
-        best_severity = (
-            item.severity
-            if SEVERITY_ORDER[item.severity] < SEVERITY_ORDER[existing.severity]
-            else existing.severity
-        )
-        existing_has_static = _has_source(existing.source, "ruff") or _has_source(
-            existing.source, "bandit"
-        )
-        item_has_static = _has_source(item.source, "ruff") or _has_source(
-            item.source, "bandit"
-        )
-        if existing_has_static:
-            better_title = existing.title
-        elif item_has_static:
-            better_title = item.title
-        else:
-            better_title = (
-                item.title if len(item.title) > len(existing.title) else existing.title
-            )
-
-        merged[matched_idx] = existing.model_copy(
-            update={
-                "severity": best_severity,
-                "title": better_title,
-                "description": _pick_better_description(existing, item),
-                "suggestion": _pick_better_suggestion(existing, item),
-                "fixed_code": _pick_better_fixed_code(existing, item),
-                "source": merge_finding_sources(existing.source, item.source),
-            }
-        )
+        merged[matched_idx] = merge_two_findings(merged[matched_idx], item)
 
     return merged, merged_count
