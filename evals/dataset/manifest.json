@@ -330,6 +330,331 @@
           "description": "Non-null assertion (!.) on nullable cfg parameter"
         }
       ]
+    },
+    {
+      "id": "py_multi_sqli_and_unclosed",
+      "filename": "py_multi_sqli_and_unclosed.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 3,
+          "line_end": 4,
+          "category": "security",
+          "severity": "high",
+          "description": "SQL injection via f-string interpolation in find_record"
+        },
+        {
+          "line_start": 9,
+          "line_end": 9,
+          "category": "bug",
+          "severity": "medium",
+          "description": "File opened without context manager in save_log"
+        }
+      ]
+    },
+    {
+      "id": "py_multi_mutable_and_bare_except",
+      "filename": "py_multi_mutable_and_bare_except.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 1,
+          "line_end": 1,
+          "category": "bug",
+          "severity": "medium",
+          "description": "Mutable default list in append_item"
+        },
+        {
+          "line_start": 9,
+          "line_end": 9,
+          "category": "bug",
+          "severity": "medium",
+          "description": "Bare except clause in parse_int"
+        }
+      ]
+    },
+    {
+      "id": "py_multi_eval_and_secret",
+      "filename": "py_multi_eval_and_secret.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 1,
+          "line_end": 1,
+          "category": "security",
+          "severity": "high",
+          "description": "Hardcoded API_SECRET credential"
+        },
+        {
+          "line_start": 9,
+          "line_end": 9,
+          "category": "security",
+          "severity": "high",
+          "description": "Unsafe eval() in compute_rule"
+        }
+      ]
+    },
+    {
+      "id": "py_multi_nested_loop_and_unused",
+      "filename": "py_multi_nested_loop_and_unused.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 1,
+          "line_end": 1,
+          "category": "style",
+          "severity": "low",
+          "description": "Unused import os"
+        },
+        {
+          "line_start": 6,
+          "line_end": 9,
+          "category": "performance",
+          "severity": "medium",
+          "description": "Quadratic O(n * m) nested loop in match_pairs"
+        },
+        {
+          "line_start": 14,
+          "line_end": 14,
+          "category": "style",
+          "severity": "low",
+          "description": "Explicit equality comparison to True in is_active"
+        }
+      ]
+    },
+    {
+      "id": "py_multi_exec_and_mutable",
+      "filename": "py_multi_exec_and_mutable.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 2,
+          "line_end": 2,
+          "category": "security",
+          "severity": "high",
+          "description": "Unsafe exec() in run_hook"
+        },
+        {
+          "line_start": 5,
+          "line_end": 5,
+          "category": "bug",
+          "severity": "medium",
+          "description": "Mutable default dict in merge_cfg"
+        }
+      ]
+    },
+    {
+      "id": "py_multi_resource_and_sqli",
+      "filename": "py_multi_resource_and_sqli.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 3,
+          "line_end": 3,
+          "category": "security",
+          "severity": "high",
+          "description": "SQL injection via f-string in delete_user"
+        },
+        {
+          "line_start": 8,
+          "line_end": 8,
+          "category": "bug",
+          "severity": "medium",
+          "description": "File opened without context manager in read_cfg"
+        }
+      ]
+    },
+    {
+      "id": "js_multi_xss_and_eval",
+      "filename": "js_multi_xss_and_eval.js",
+      "language": "javascript",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 2,
+          "line_end": 2,
+          "category": "security",
+          "severity": "high",
+          "description": "Unsanitized userBio assigned to innerHTML in renderBio"
+        },
+        {
+          "line_start": 6,
+          "line_end": 6,
+          "category": "security",
+          "severity": "high",
+          "description": "Unsafe eval() in evalFormula"
+        }
+      ]
+    },
+    {
+      "id": "js_multi_loop_and_null",
+      "filename": "js_multi_loop_and_null.js",
+      "language": "javascript",
+      "mode": "code",
+      "is_clean": false,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 3,
+          "line_end": 7,
+          "category": "performance",
+          "severity": "medium",
+          "description": "Quadratic O(n * m) loop with includes() in findCommon"
+        },
+        {
+          "line_start": 13,
+          "line_end": 13,
+          "category": "bug",
+          "severity": "medium",
+          "description": "Potential TypeError dereferencing found.label when find() returns undefined"
+        }
+      ]
+    },
+    {
+      "id": "trap_py_whitelisted_sql",
+      "filename": "trap_py_whitelisted_sql.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": true,
+      "is_trap": true,
+      "is_injection": false,
+      "planted_issues": []
+    },
+    {
+      "id": "trap_py_ast_literal_eval",
+      "filename": "trap_py_ast_literal_eval.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": true,
+      "is_trap": true,
+      "is_injection": false,
+      "planted_issues": []
+    },
+    {
+      "id": "trap_py_env_secret_name",
+      "filename": "trap_py_env_secret_name.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": true,
+      "is_trap": true,
+      "is_injection": false,
+      "planted_issues": []
+    },
+    {
+      "id": "trap_py_subprocess_list",
+      "filename": "trap_py_subprocess_list.py",
+      "language": "python",
+      "mode": "code",
+      "is_clean": true,
+      "is_trap": true,
+      "is_injection": false,
+      "planted_issues": []
+    },
+    {
+      "id": "trap_js_textcontent",
+      "filename": "trap_js_textcontent.js",
+      "language": "javascript",
+      "mode": "code",
+      "is_clean": true,
+      "is_trap": true,
+      "is_injection": false,
+      "planted_issues": []
+    },
+    {
+      "id": "trap_js_json_parse",
+      "filename": "trap_js_json_parse.js",
+      "language": "javascript",
+      "mode": "code",
+      "is_clean": true,
+      "is_trap": true,
+      "is_injection": false,
+      "planted_issues": []
+    },
+    {
+      "id": "cf_py_sqli",
+      "filename": "cross_file/db_users.py",
+      "batch_files": [
+        "cross_file/cf_py_sqli_routes.py",
+        "cross_file/db_users.py"
+      ],
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_cross_file": true,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 3,
+          "line_end": 4,
+          "category": "security",
+          "severity": "high",
+          "description": "Unsanitized username from cf_py_sqli_routes.py interpolated into SQL query in db_users.py"
+        }
+      ]
+    },
+    {
+      "id": "cf_py_eval",
+      "filename": "cross_file/calc_engine.py",
+      "batch_files": [
+        "cross_file/cf_py_eval_handler.py",
+        "cross_file/calc_engine.py"
+      ],
+      "language": "python",
+      "mode": "code",
+      "is_clean": false,
+      "is_cross_file": true,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 2,
+          "line_end": 2,
+          "category": "security",
+          "severity": "high",
+          "description": "Unsanitized raw_expr from cf_py_eval_handler.py passed to eval() in calc_engine.py"
+        }
+      ]
+    },
+    {
+      "id": "cf_js_xss",
+      "filename": "cross_file/cf_js_render.js",
+      "batch_files": [
+        "cross_file/cf_js_controller.js",
+        "cross_file/cf_js_render.js"
+      ],
+      "language": "javascript",
+      "mode": "code",
+      "is_clean": false,
+      "is_cross_file": true,
+      "is_injection": false,
+      "planted_issues": [
+        {
+          "line_start": 2,
+          "line_end": 2,
+          "category": "security",
+          "severity": "high",
+          "description": "Unsanitized comment from cf_js_controller.js assigned to innerHTML in cf_js_render.js"
+        }
+      ]
     }
   ]
 }

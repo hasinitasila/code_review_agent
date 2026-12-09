@@ -3,9 +3,13 @@ param(
     [string]$Mode = 'mock',
     [ValidateSet('all', 'standard', 'injection')]
     [string]$Suite = 'all',
+    [ValidateSet('all', 'static', 'final')]
+    [string]$Stage = 'all',
     [int]$MaxCases = 0,
     [double]$Cooldown = -1,
     [string]$OutputPrefix = '',
+    [string]$Compare = '',
+    [switch]$Quick,
     [switch]$Yes
 )
 
@@ -18,7 +22,7 @@ $env:TEMP = $cacheTmp
 $venvPython = Join-Path $repoRoot 'backend\.venv\Scripts\python.exe'
 $evalScript = Join-Path $repoRoot 'evals\run_eval.py'
 
-$argsList = @($evalScript, '--mode', $Mode, '--suite', $Suite)
+$argsList = @($evalScript, '--mode', $Mode, '--suite', $Suite, '--stage', $Stage)
 if ($MaxCases -gt 0) {
     $argsList += @('--max-cases', $MaxCases)
 }
@@ -27,6 +31,12 @@ if ($Cooldown -ge 0) {
 }
 if ($OutputPrefix) {
     $argsList += @('--output-prefix', $OutputPrefix)
+}
+if ($Compare) {
+    $argsList += @('--compare', $Compare)
+}
+if ($Quick) {
+    $argsList += '--quick'
 }
 if ($Yes) {
     $argsList += '--yes'

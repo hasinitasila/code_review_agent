@@ -9,7 +9,6 @@ from app.agent.prompts import (
     ReviewPlan,
     SpecialistFindingItem,
     SpecialistTurn,
-    VerifiedFindingItem,
     VerifierOutput,
 )
 from app.agent.verifier import merge_duplicate_findings, validate_and_finalize_findings
@@ -64,7 +63,10 @@ def test_pipeline_end_to_end_on_buggy_and_clean_app() -> None:
 
     assert len(result.findings) >= 6
     assert set(result.counts_by_category.keys()) >= {"security", "bug", "performance", "style"}
-    assert result.llm_calls_used == 6
+    assert result.llm_calls_used == 5
+    assert result.coverage is not None
+    assert result.coverage.chunks_total >= 1
+    assert result.coverage.truncated is False
     assert set(result.tools_called) >= {"get_code_metrics", "chunk_code", "run_ruff", "run_bandit"}
 
     clean_code = (SAMPLES_DIR / "clean_app.py").read_text(encoding="utf-8")
@@ -278,9 +280,65 @@ def test_total_llm_failure_falls_back_to_static_findings() -> None:
     assert len(result.findings) >= 5
     assert all(f.source in ("ruff", "bandit", "ruff+bandit") for f in result.findings)
     assert result.degraded is True
-    assert "planner" in result.failed_agents
+    assert result.failed_agents == ["bug", "security", "performance", "style", "verifier"]
     assert "unavailable" in result.summary.lower()
     assert any(evt.type == "warning" and "unavailable" in evt.message.lower() for evt in trace)
+
+
+def test_deterministic_plan_review_routing_and_truncation_coverage() -> None:
+    from app.agent.orchestrator import plan_review, prioritize_chunks, select_chunks_for_category
+
+    chunks = [
+        {"start_line": 1, "end_line": 10, "text": "def pure(x):\n    return x + 1\n", "label": "pure"},
+        {"start_line": 11, "end_line": 20, "text": "def query(conn, u):\n    return conn.execute('SELECT * FROM t')\n", "label": "query"},
+        {"start_line": 21, "end_line": 30, "text": "def loop(xs):\n    return [x * 2 for x in xs]\n", "label": "loop"},
+    ]
+    static_style = Finding(
+        id="s1",
+        category="style",
+        severity="low",
+        title="F401: unused",
+        description="d",
+        line_start=2,
+        line_end=2,
+        suggestion="s",
+        source="ruff",
+    )
+
+    plan_no_style = plan_review({"function_count": 3}, chunks[:1], [], "python")
+    assert plan_no_style.specialists == ["bug", "security"]
+
+    plan_with_perf_and_style = plan_review({"function_count": 3}, chunks, [static_style], "python")
+    assert plan_with_perf_and_style.specialists == ["bug", "security", "performance", "style"]
+
+    sec_chunks = select_chunks_for_category("security", chunks, [], "python")
+    assert [c["label"] for c in sec_chunks] == ["query"]
+
+    perf_chunks = select_chunks_for_category("performance", chunks, [], "python")
+    assert [c["label"] for c in perf_chunks] == ["query", "loop"]
+
+    style_chunks = select_chunks_for_category("style", chunks, [static_style], "python")
+    assert [c["label"] for c in style_chunks] == ["pure"]
+
+    prioritized = prioritize_chunks(chunks, [static_style], max_chunks=2)
+    assert len(prioritized) == 2
+    assert any(c["label"] == "pure" for c in prioritized)
+
+    # >6000 chars across multiple functions triggers >2 chunks -> truncated=True with max_chunks_reviewed=2
+    big_code = "\n".join(
+        f"def fn_{i}(x):\n    if x > {i}:\n        return x\n    return 0\n"
+        for i in range(160)
+    )
+    res, trace = run_review_with_trace(
+        ReviewRequest(code=big_code, filename="big.py", language="python"),
+        llm_client=MockLLMClient(delay_seconds=0.0),
+        settings=_fast_settings(max_chunks_reviewed=2),
+    )
+    assert res.coverage is not None
+    assert res.coverage.chunks_total > 2
+    assert res.coverage.chunks_reviewed == 2
+    assert res.coverage.truncated is True
+    assert any(evt.type == "warning" and "prioritized" in evt.message.lower() for evt in trace)
 
 
 def test_diff_mode_review_pipeline() -> None:

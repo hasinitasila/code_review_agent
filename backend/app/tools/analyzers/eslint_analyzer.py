@@ -16,15 +16,12 @@ ESLINT_CLI_JS = ESLINT_DIR / "node_modules" / "eslint" / "bin" / "eslint.js"
 ESLINT_TMP_ROOT = ESLINT_DIR / ".tmp_runs"
 ESLINT_TIMEOUT_SECONDS = 20
 
-_BUG_RULES = {
+_HIGH_BUG_RULES = {
     "no-undef",
-    "no-unused-vars",
-    "@typescript-eslint/no-unused-vars",
+}
+
+_MEDIUM_BUG_RULES = {
     "eqeqeq",
-    "no-eval",
-    "no-implied-eval",
-    "no-new-func",
-    "@typescript-eslint/no-explicit-any",
 }
 
 _SECURITY_RULES = {
@@ -39,10 +36,12 @@ def _map_eslint_rule(rule_id: str | None, eslint_severity: int) -> tuple[Categor
     if rule.startswith("security/") or rule in _SECURITY_RULES:
         sev: Severity = "high" if eslint_severity >= 2 else "medium"
         return "security", sev
-    if rule in _BUG_RULES:
+    if rule in _HIGH_BUG_RULES:
         sev = "high" if eslint_severity >= 2 else "medium"
         return "bug", sev
-    return "style", "medium" if eslint_severity >= 2 else "low"
+    if rule in _MEDIUM_BUG_RULES:
+        return "bug", "medium"
+    return "style", "low" if eslint_severity >= 1 else "info"
 
 
 def _clamp_line(value: object, max_line: int) -> int | None:

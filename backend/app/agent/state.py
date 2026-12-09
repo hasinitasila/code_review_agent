@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import threading
 import time
-from typing import Callable, Optional, TypeVar
+from typing import Any, Callable, Optional, TypeVar
 
 from pydantic import BaseModel
 
@@ -25,12 +26,15 @@ class ReviewRunState:
     max_concurrent_llm_calls: int = 2
     cancel_event: Optional[threading.Event] = None
     live_event_sink: Optional[Callable[[AgentEvent], None]] = None
+    run_id: str = ""
+    language: str = "python"
     llm_calls_used: int = 0
     tools_called: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     failed_agents: list[str] = field(default_factory=list)
     llm_attempts: int = 0
     llm_successes: int = 0
+    llm_call_records: list[dict[str, Any]] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _llm_semaphore: threading.Semaphore = field(init=False, repr=False)
     _shared_backoff_until: float = field(default=0.0, init=False, repr=False)
@@ -136,21 +140,68 @@ class ReviewRunState:
     ) -> T:
         """Invoke llm_client.generate_json with semaphore, shared backoff, and retry context."""
         warning_cb = self.make_warning_callback(agent, buffered_events)
-        self.wait_for_shared_backoff()
-        with self._llm_semaphore:
-            if self.is_cancelled():
-                raise LLMCancelledError()
-            with retry_context(
-                cancel_event=self.cancel_event,
-                on_warning=warning_cb,
-                on_rate_limit=self.notify_rate_limit,
-                deadline_monotonic=self.deadline_monotonic(),
-            ):
-                if getattr(llm_client, "handles_retries", False):
-                    return llm_client.generate_json(system, prompt, schema)
-                return run_with_transient_retry(
-                    lambda: llm_client.generate_json(system, prompt, schema),
-                    max_retries=self.llm_max_retries,
-                    base_seconds=self.llm_retry_base_seconds,
-                    label=llm_client.provider_name.capitalize(),
-                )
+        t0 = time.monotonic()
+        input_tokens: Optional[int] = None
+        output_tokens: Optional[int] = None
+        retry_count = 0
+        success = True
+        error_type: Optional[str] = None
+
+        def _on_usage(inp: Optional[int], out: Optional[int]) -> None:
+            nonlocal input_tokens, output_tokens
+            if inp is not None:
+                input_tokens = (input_tokens or 0) + int(inp)
+            if out is not None:
+                output_tokens = (output_tokens or 0) + int(out)
+
+        def _on_retry(attempt_num: int) -> None:
+            nonlocal retry_count
+            if attempt_num > retry_count:
+                retry_count = attempt_num
+
+        agent_role = agent if agent in ("planner", "verifier") else "specialist"
+        category = agent.removesuffix("_specialist") if agent_role == "specialist" else None
+
+        try:
+            self.wait_for_shared_backoff()
+            with self._llm_semaphore:
+                if self.is_cancelled():
+                    raise LLMCancelledError()
+                with retry_context(
+                    cancel_event=self.cancel_event,
+                    on_warning=warning_cb,
+                    on_rate_limit=self.notify_rate_limit,
+                    on_usage=_on_usage,
+                    on_retry=_on_retry,
+                    deadline_monotonic=self.deadline_monotonic(),
+                ):
+                    if getattr(llm_client, "handles_retries", False):
+                        return llm_client.generate_json(system, prompt, schema)
+                    return run_with_transient_retry(
+                        lambda: llm_client.generate_json(system, prompt, schema),
+                        max_retries=self.llm_max_retries,
+                        base_seconds=self.llm_retry_base_seconds,
+                        label=llm_client.provider_name.capitalize(),
+                    )
+        except Exception as exc:
+            success = False
+            error_type = type(exc).__name__
+            raise
+        finally:
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            record = {
+                "run_id": self.run_id,
+                "agent": agent_role,
+                "category": category,
+                "model": getattr(llm_client, "model_name", "unknown"),
+                "language": self.language,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "latency_ms": latency_ms,
+                "success": success,
+                "error_type": error_type,
+                "retry_count": retry_count,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            with self._lock:
+                self.llm_call_records.append(record)

@@ -13,6 +13,7 @@ import {
   EditorView,
   gutter,
   GutterMarker,
+  highlightWhitespace,
   keymap,
   lineNumbers,
   placeholder as cmPlaceholder,
@@ -60,7 +61,7 @@ function getLanguageExtension(language, mode) {
   }
 }
 
-function createEditorTheme(theme) {
+function createEditorTheme(theme, fontSize = 13, wrapLines = false) {
   return EditorView.theme(
     {
       '&': {
@@ -68,7 +69,7 @@ function createEditorTheme(theme) {
         backgroundColor: 'var(--surface-editor)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-mono)',
-        fontSize: '13px',
+        fontSize: `${fontSize}px`,
       },
       '.cm-scroller': {
         overflow: 'auto',
@@ -82,6 +83,8 @@ function createEditorTheme(theme) {
       },
       '.cm-line': {
         padding: '0 12px',
+        whiteSpace: wrapLines ? 'pre-wrap' : 'pre',
+        overflowWrap: wrapLines ? 'anywhere' : 'normal',
       },
       '.cm-gutters': {
         backgroundColor: 'var(--surface-editor-gutter)',
@@ -217,6 +220,10 @@ export default function CodeMirrorView({
   findings,
   highlightedRange,
   onSelectFinding,
+  wrapLines = false,
+  showWhitespace = false,
+  fontSize = 13,
+  lineNumberStart = 1,
 }) {
   const containerRef = useRef(null)
   const viewRef = useRef(null)
@@ -231,14 +238,20 @@ export default function CodeMirrorView({
     disabled,
     placeholder,
     ariaLabel,
+    wrapLines,
+    showWhitespace,
+    fontSize,
+    lineNumberStart,
   })
 
   const compartmentsRef = useRef({
     lang: new Compartment(),
+    lineNumbers: new Compartment(),
     theme: new Compartment(),
     readOnly: new Compartment(),
     attrs: new Compartment(),
     placeholder: new Compartment(),
+    whitespace: new Compartment(),
   })
 
   useEffect(() => {
@@ -279,14 +292,15 @@ export default function CodeMirrorView({
       doc: initial.code || '',
       extensions: [
         severityGutter,
-        lineNumbers(),
+        comp.lineNumbers.of(lineNumbers({ formatNumber: (number) => number + initial.lineNumberStart - 1 })),
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         markersField,
         highlightField,
         comp.lang.of(getLanguageExtension(initial.language, initial.mode)),
-        comp.theme.of(createEditorTheme(initial.theme)),
+        comp.theme.of(createEditorTheme(initial.theme, initial.fontSize, initial.wrapLines)),
+        comp.whitespace.of(initial.showWhitespace ? highlightWhitespace() : []),
         comp.readOnly.of([
           EditorState.readOnly.of(Boolean(initial.disabled)),
           EditorView.editable.of(!initial.disabled),
@@ -355,7 +369,8 @@ export default function CodeMirrorView({
     view.dispatch({
       effects: [
         comp.lang.reconfigure(getLanguageExtension(language, mode)),
-        comp.theme.reconfigure(createEditorTheme(theme)),
+        comp.theme.reconfigure(createEditorTheme(theme, fontSize, wrapLines)),
+        comp.whitespace.reconfigure(showWhitespace ? highlightWhitespace() : []),
         comp.readOnly.reconfigure([
           EditorState.readOnly.of(Boolean(disabled)),
           EditorView.editable.of(!disabled),
@@ -374,7 +389,15 @@ export default function CodeMirrorView({
         comp.placeholder.reconfigure(placeholder ? cmPlaceholder(placeholder) : []),
       ],
     })
-  }, [language, mode, theme, disabled, ariaLabel, placeholder])
+  }, [language, mode, theme, disabled, ariaLabel, placeholder, wrapLines, showWhitespace, fontSize])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({ effects: compartmentsRef.current.lineNumbers.reconfigure(
+      lineNumbers({ formatNumber: (number) => number + lineNumberStart - 1 }),
+    ) })
+  }, [lineNumberStart])
 
   // Sync severity markers
   useEffect(() => {
@@ -407,7 +430,7 @@ export default function CodeMirrorView({
   }, [highlightedRange])
 
   const rangeAttr = highlightedRange?.start
-    ? `${highlightedRange.start}-${highlightedRange.end || highlightedRange.start}`
+    ? `${highlightedRange.start + lineNumberStart - 1}-${(highlightedRange.end || highlightedRange.start) + lineNumberStart - 1}`
     : undefined
 
   return (

@@ -1,4 +1,6 @@
 import './Header.css'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Popover } from './ui/Popover'
 
 function SunIcon() {
   return (
@@ -74,7 +76,20 @@ export function Header({
   onToggleHelp,
   onOpenHistory,
   historyButtonRef,
+  maxCodeChars = 0, batchLimits, batchEstimate, sourceMode = 'single', isRunning = false, isBatchRunning = false,
+  selectedFixtureId = '', setSelectedFixtureId, replaySpeed = 1, setReplaySpeed, startReplay, fixtures = [],
+  reviewState, reviewRunning = false, onStartNewReview,
+  savedReviewFilename = '', savedReviewDate,
 }) {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const basePageTitle = {
+    '/': 'Dashboard',
+    '/new': 'New review',
+    '/reviews': 'Review history',
+    '/settings': 'Settings',
+    '/help': 'Help',
+  }[pathname] || (pathname.startsWith('/reviews/') ? 'Saved review' : 'Code review')
   const backendBadge = {
     checking: { className: 'badge-neutral', label: 'Checking backend...' },
     connected: { className: 'badge-green', label: 'Backend connected' },
@@ -90,18 +105,15 @@ export function Header({
 
   const themeLabel =
     theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+  const isReviewPage = pathname === '/new'
+  const stage = reviewRunning ? 'analyze' : reviewState?.status === 'done' || reviewState?.status === 'cancelled' || reviewState?.status === 'error' ? 'findings' : 'compose'
 
   return (
     <header className="app-header">
       <div className="header-brand">
-        <div className="brand-mark" aria-hidden="true">
-          CR
-        </div>
         <div>
-          <h1 className="brand-title">CodeReview Agent</h1>
-          <p className="brand-subtitle">
-            Multi-agent code review with static tools and live reasoning trace
-          </p>
+          <div className="brand-title" aria-label={basePageTitle}>{isReviewPage ? <><span>New review</span><span className="header-breadcrumb-separator">/</span><span>{stage === 'compose' ? 'Compose' : stage === 'analyze' ? 'Analyze' : 'Findings'}</span></> : pathname.startsWith('/reviews/') ? <><button type="button" className="header-breadcrumb-link" onClick={() => navigate('/reviews')}>History</button><span className="header-breadcrumb-separator">/</span><span className="header-breadcrumb-file" title={savedReviewFilename || 'Saved review'}>{savedReviewFilename || 'Saved review'}</span><span className="header-breadcrumb-separator">/</span><span className="header-breadcrumb-date">{savedReviewDate ? new Date(savedReviewDate).toLocaleString() : 'Read only'}</span></> : basePageTitle}</div>
+          {isReviewPage && <nav className="header-stage-stepper" aria-label="Review stages">{[['compose','1 Compose'],['analyze','2 Analyze'],['findings','3 Findings']].map(([id,label],index) => { const unavailable = id === 'analyze' && !reviewRunning && stage === 'compose'; return <button key={id} type="button" className={`header-stage-item ${stage === id ? 'active' : ''} ${['compose','analyze','findings'].indexOf(stage) > index ? 'complete' : ''}`} aria-current={stage === id ? 'step' : undefined} disabled={unavailable} title={unavailable ? 'Start a review before opening analysis' : undefined} onClick={() => { if (id === 'compose') { if (stage !== 'compose') onStartNewReview?.(); navigate('/new') } else document.querySelector(id === 'analyze' ? '.analysis-stage' : '.findings-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</button> })}</nav>}
         </div>
       </div>
 
@@ -120,6 +132,14 @@ export function Header({
               {modeBadge.label}
             </span>
           )}
+          {isReviewPage && <Popover label="Review configuration" triggerAriaLabel="Review configuration" trigger={<><span className="config-status-dot" /><span>{llmMode === 'mock' ? 'mock' : 'gemini'}</span><strong>{modelName || 'Model unavailable'}</strong><span aria-hidden="true">⌄</span></>} triggerClassName="review-config-trigger">
+            <strong className="config-summary-title">Review limits</strong>
+            <span className="badge badge-neutral">Provider: {llmMode === 'mock' ? 'mock' : 'gemini'}</span>
+            <span className="badge badge-neutral">Up to {Number(maxCodeChars || 0).toLocaleString()} chars</span>
+            <span className="badge badge-neutral">Batch limit {batchLimits?.maxFilesPerBatch ?? 10} files</span>
+            {sourceMode !== 'single' && batchEstimate && <span className="badge badge-neutral">Estimate: {batchEstimate.total_estimated_llm_calls} calls · {batchEstimate.file_count} files</span>}
+            {fixtures.length > 0 && <><strong>Demo replay</strong><select className="select-input" aria-label="Demo fixture" value={selectedFixtureId} disabled={isRunning || isBatchRunning} title={isRunning || isBatchRunning ? 'Stop the active review before selecting a demo' : undefined} onChange={(event) => setSelectedFixtureId?.(event.target.value)}>{fixtures.map((fixture) => <option key={fixture.id} value={fixture.id}>{fixture.label}</option>)}</select><select className="select-input" aria-label="Replay speed" value={replaySpeed} disabled={isRunning || isBatchRunning} title={isRunning || isBatchRunning ? 'Stop the active review before changing replay speed' : undefined} onChange={(event) => setReplaySpeed?.(Number(event.target.value))}><option value={1}>1x</option><option value={2}>2x</option></select><button type="button" className="btn-secondary btn-compact" disabled={isRunning || isBatchRunning} title={isRunning || isBatchRunning ? 'Stop the active review before loading a demo' : 'Load the selected demo review'} onClick={startReplay}>Load demo result</button></>}
+          </Popover>}
         </div>
 
         <div className="header-actions">

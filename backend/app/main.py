@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from app.agent import AgentEvent, make_event, run_review, run_review_with_trace
 from app.config import Settings, get_settings
+from app.context import build_project_context
 from app.files.github_fetch import GitHubFetchError, fetch_github
 from app.files.zip_extract import ZipValidationError, extract_zip, sanitize_display_path
 from app.llm import LLMError, get_llm_client
@@ -31,6 +32,8 @@ from app.schemas import (
     HistorySettings,
     LLMTestRequest,
     LLMTestResponse,
+    MetricsRunDetailResponse,
+    MetricsRunListResponse,
     ReviewApiResponse,
     ReviewDetailRecord,
     ReviewListResponse,
@@ -39,13 +42,17 @@ from app.schemas import (
     SampleDetail,
     SampleSummary,
     SkippedFileItem,
+    StatsSummaryResponse,
     ToolsAnalyzeResponse,
 )
 from app.storage import (
     delete_all_reviews,
     delete_review,
     get_history_settings,
+    get_metric_run,
     get_review,
+    get_stats_summary,
+    list_metric_runs,
     list_reviews,
     save_review,
     update_history_settings,
@@ -280,8 +287,12 @@ async def review_code_stream(
             review_guard.release()
             _safe_enqueue(("eof", None))
 
-    worker_thread = threading.Thread(target=_worker, daemon=True)
-    worker_thread.start()
+    try:
+        worker_thread = threading.Thread(target=_worker, daemon=True)
+        worker_thread.start()
+    except Exception:
+        review_guard.release()
+        raise
 
     async def event_generator() -> AsyncIterator[str]:
         collected_trace: list[AgentEvent] = []
@@ -428,6 +439,30 @@ def read_history_settings() -> HistorySettings:
 def save_history_settings(payload: HistorySettings) -> HistorySettings:
     """Update review history privacy settings."""
     return update_history_settings(payload.store_code)
+
+
+@app.get("/metrics/runs", response_model=MetricsRunListResponse)
+def get_metrics_runs(limit: int = 20, offset: int = 0) -> MetricsRunListResponse:
+    """List persisted review run metrics (newest first, paginated)."""
+    return list_metric_runs(limit=limit, offset=offset)
+
+
+@app.get("/metrics/runs/{run_id}", response_model=MetricsRunDetailResponse)
+def get_metrics_run_detail(run_id: str) -> MetricsRunDetailResponse:
+    """Return a single review run's metrics and per-call LLM telemetry."""
+    try:
+        detail = get_metric_run(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Run metrics not found.")
+    return detail
+
+
+@app.get("/stats/summary", response_model=StatsSummaryResponse)
+def read_stats_summary() -> StatsSummaryResponse:
+    """Return aggregate review and LLM telemetry summary."""
+    return get_stats_summary()
 
 
 @app.post("/files/extract-zip", response_model=ExtractZipResponse)
@@ -602,6 +637,10 @@ async def review_batch_stream(
                     "pre_skipped": skipped_files,
                 },
             )
+            project_ctx = build_project_context(
+                accepted,
+                context_max_chars=cfg.context_max_chars,
+            )
 
             for idx, file_item in enumerate(accepted):
                 if cancel_event.is_set():
@@ -641,6 +680,7 @@ async def review_batch_stream(
                         settings=cfg,
                         cancel_event=cancel_event,
                         max_llm_calls_override=remaining_budget,
+                        project_context=project_ctx,
                     ):
                         if cancel_event.is_set():
                             break

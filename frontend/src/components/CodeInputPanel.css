@@ -33,8 +33,14 @@
 
 .meta-row {
   display: grid;
-  grid-template-columns: 1fr 150px;
+  grid-template-columns: minmax(0, 1fr) 150px;
   gap: var(--space-3);
+}
+
+@media (max-width: 540px) {
+  .meta-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .editor-section {
@@ -166,4 +172,33 @@
 
 .run-feedback {
   margin-top: 0.6rem;
+}
+
+.compose-stage > .input-panel .editor-section { min-height: 0; }
+.compose-stage > .input-panel .editor-frame { min-height: 480px; }
+.compose-stage > .input-panel > .field-group { display: flex; flex-direction: row; align-items: center; gap: 10px; margin-bottom: 8px; }
+.compose-stage > .input-panel > .field-group > .field-label { flex: 0 0 92px; margin: 0; }
+.compose-stage > .input-panel > .field-group .sample-select-row { flex: 1; min-width: 0; }
+.compose-stage > .input-panel > .field-group .field-hint { display: none; }
+.compose-stage > .input-panel .meta-row { gap: 12px; margin-bottom: 5px; }
+.compose-stage > .input-panel .meta-row .field-group { display: flex; flex-direction: row; align-items: center; gap: 10px; margin-bottom: 7px; }
+.compose-stage > .input-panel .meta-row .field-label { flex: 0 0 auto; margin: 0; }
+.compose-stage > .input-panel .meta-row .text-input,
+.compose-stage > .input-panel .meta-row .select-input { min-height: 36px; padding-block: 5px; }
+.editor-top-bar { min-height: 34px; flex-wrap: wrap; gap: 8px; }
+.compose-stage .char-meter { min-width: 0; }
+.editor-view-controls { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 10px; }
+.editor-view-controls > label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.editor-view-controls input { accent-color: var(--brand-primary); }
+.font-size-stepper { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--surface-card); }
+.font-size-stepper button { display: grid; place-items: center; width: 25px; height: 25px; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.font-size-stepper button:disabled { opacity: .4; cursor: default; }
+.font-size-stepper span { min-width: 28px; color: var(--text-subtle); text-align: center; font-variant-numeric: tabular-nums; }
+.compose-stage .panel-actions .btn-primary { min-width: 145px; min-height: 42px; }
+.compose-stage .panel-actions .btn-secondary { min-height: 38px; }
+@media (max-width: 700px) {
+  .compose-stage > .input-panel .meta-row { grid-template-columns: 1fr; }
+  .compose-stage > .input-panel .editor-frame { min-height: 48vh; }
+  .editor-top-bar { align-items: flex-start; flex-direction: column; }
+  .editor-view-controls { width: 100%; justify-content: space-between; }
 }

@@ -182,8 +182,8 @@ def extract_zip(
             try:
                 with zf.open(info, mode="r") as member:
                     raw_bytes = member.read(read_limit + 1)
-            except RuntimeError:
-                raise ZipValidationError("Encrypted or unreadable Zip entry.")
+            except RuntimeError as exc:
+                raise ZipValidationError("Encrypted or unreadable Zip entry.") from exc
             except (zipfile.BadZipFile, OSError, zlib.error, EOFError):
                 skipped.append({"path": norm_path, "reason": "Corrupt Zip entry"})
                 continue

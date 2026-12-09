@@ -1,277 +1,67 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { applyFixes, buildCombinedPatch, planFixes } from '../lib/applyFixes'
 import { buildMarkdownReport } from '../lib/exportReport'
-import { groupFindings, sortFindings } from '../lib/findingsOrganizer'
-import { buildFixDiff } from '../lib/fixDiff'
-import { splitSourceTags } from '../lib/reviewReducer'
-import { computeRiskScore, SEVERITY_ORDER } from '../lib/riskScore'
+import {
+  filterFindings,
+  groupFindings,
+  sortFindings,
+} from '../lib/findingsOrganizer'
+import { computeRiskScore } from '../lib/riskScore'
+import { FindingDetail } from './findings/FindingDetail'
+import { FindingList } from './findings/FindingList'
+import { FindingsFilters } from './findings/FindingsFilters'
+import { AgentTraceTab } from './AgentTraceTab'
+import { Popover } from './ui/Popover'
+import { SeverityDonut } from './findings/SeverityDonut'
+import { CATEGORIES } from './findings/severityMeta'
+import { UncertainFindingsSection } from './findings/UncertainFindingsSection'
 import './FindingsTab.css'
 
-const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info']
-const CATEGORIES = ['bug', 'security', 'performance', 'style']
-
-const SEVERITY_META = {
-  critical: { label: 'Critical', icon: '!!', className: 'sev-critical', color: 'var(--sev-critical-bg)' },
-  high: { label: 'High', icon: '!', className: 'sev-high', color: 'var(--status-danger-solid)' },
-  medium: { label: 'Medium', icon: '▲', className: 'sev-medium', color: 'var(--status-warning-dot)' },
-  low: { label: 'Low', icon: '•', className: 'sev-low', color: 'var(--border-strong)' },
-  info: { label: 'Info', icon: 'i', className: 'sev-info', color: 'var(--brand-primary)' },
-}
-
-function formatLineRange(lineStart, lineEnd) {
-  if (!lineStart) {
-    return 'File-level'
-  }
-  if (!lineEnd || lineEnd === lineStart) {
-    return `Line ${lineStart}`
-  }
-  return `Lines ${lineStart}-${lineEnd}`
-}
-
-function SeverityDonut({ counts, total, score, level }) {
-  const radius = 42
-  const circumference = 2 * Math.PI * radius
-  const segments = useMemo(() => {
-    if (!total) {
-      return []
-    }
-    let offset = 0
-    const list = []
-    for (const sev of SEVERITY_ORDER) {
-      const count = counts[sev] || 0
-      if (count <= 0) {
-        continue
-      }
-      const fraction = count / total
-      const dash = fraction * circumference
-      list.push({
-        sev,
-        dash,
-        offset,
-        color: SEVERITY_META[sev].color,
-      })
-      offset += dash
-    }
-    return list
-  }, [counts, total, circumference])
-
-  return (
-    <div className="dashboard-donut-wrap" aria-label={`Risk score ${score} out of 100`}>
-      <svg
-        className="dashboard-donut-svg"
-        viewBox="0 0 110 110"
-        width="96"
-        height="96"
-        role="img"
-        aria-label={`Severity distribution donut: risk score ${score} of 100 (${level})`}
-      >
-        <circle
-          cx="55"
-          cy="55"
-          r={radius}
-          fill="none"
-          stroke="var(--border-subtle)"
-          strokeWidth="12"
-        />
-        {segments.map((seg) => (
-          <circle
-            key={seg.sev}
-            cx="55"
-            cy="55"
-            r={radius}
-            fill="none"
-            stroke={seg.color}
-            strokeWidth="12"
-            strokeDasharray={`${seg.dash} ${circumference - seg.dash}`}
-            strokeDashoffset={-seg.offset}
-            transform="rotate(-90 55 55)"
-          />
-        ))}
-        <text
-          x="55"
-          y="53"
-          textAnchor="middle"
-          className="donut-score-text"
-        >
-          {score}
-        </text>
-        <text
-          x="55"
-          y="69"
-          textAnchor="middle"
-          className="donut-score-label"
-        >
-          / 100
-        </text>
-      </svg>
-      <div className="risk-level-meta">
-        <span className="risk-caption">Risk score</span>
-        <span className={`risk-level-badge risk-level-${level}`}>{level}</span>
-      </div>
-    </div>
-  )
-}
-
-function FindingCard({ finding, code, filename, isSelected, onJumpToLines }) {
-  const [fixOpen, setFixOpen] = useState(false)
-  const [copiedMode, setCopiedMode] = useState('')
-
-  const sev = SEVERITY_META[finding.severity] || SEVERITY_META.info
-  const sources = splitSourceTags(finding.source)
-
-  const diffData = useMemo(() => {
-    if (!finding.fixed_code) {
-      return null
-    }
-    return buildFixDiff({
-      code,
-      lineStart: finding.line_start,
-      lineEnd: finding.line_end,
-      fixedCode: finding.fixed_code,
-      filename,
-    })
-  }, [code, finding.line_start, finding.line_end, finding.fixed_code, filename])
-
-  async function handleCopyText(event, text, label) {
-    event.stopPropagation()
-    if (!text) {
-      return
-    }
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopiedMode(label)
-      setTimeout(() => setCopiedMode(''), 1800)
-    } catch {
-      // Clipboard may be unavailable in restricted contexts
-    }
-  }
-
-  return (
-    <article
-      className={`finding-card ${isSelected ? 'finding-card-selected' : ''} ${
-        finding.unverified ? 'finding-card-unverified' : ''
-      }`}
-    >
-      <div className="finding-card-top">
-        <div className="finding-pills">
-          <span className={`severity-pill ${sev.className}`}>
-            <span aria-hidden="true">{sev.icon}</span>
-            {sev.label}
-          </span>
-          <span className="tag tag-category">{finding.category}</span>
-          {sources.map((src) => (
-            <span key={src} className={`tag tag-source tag-source-${src}`}>
-              {src}
-            </span>
-          ))}
-          {finding.unverified && (
-            <span className="tag tag-unverified">unverified</span>
-          )}
-        </div>
-
-        <button
-          type="button"
-          className="line-jump-btn"
-          onClick={() => onJumpToLines(finding.line_start, finding.line_end)}
-          aria-label={`Highlight ${formatLineRange(finding.line_start, finding.line_end)} in editor`}
-        >
-          {formatLineRange(finding.line_start, finding.line_end)}
-        </button>
-      </div>
-
-      <h3 className="finding-title">
-        <button
-          type="button"
-          className="finding-title-btn"
-          onClick={() => onJumpToLines(finding.line_start, finding.line_end)}
-        >
-          {finding.title}
-        </button>
-      </h3>
-
-      <p className="finding-description">{finding.description}</p>
-
-      <div className="finding-suggestion">
-        <strong>Suggestion:</strong> {finding.suggestion}
-      </div>
-
-      {finding.fixed_code && diffData && (
-        <div className="finding-fix-block">
-          <button
-            type="button"
-            className="fix-toggle-btn"
-            aria-expanded={fixOpen}
-            onClick={() => setFixOpen((prev) => !prev)}
-          >
-            {fixOpen ? '▾ Hide suggested fix' : '▸ Suggested fix'}
-          </button>
-
-          {fixOpen && (
-            <div className="fix-code-wrapper">
-              <div className="fix-code-toolbar">
-                <span>Before / After diff</span>
-                <div className="fix-code-actions">
-                  <button
-                    type="button"
-                    className="copy-btn"
-                    onClick={(e) => handleCopyText(e, finding.fixed_code, 'fix')}
-                  >
-                    {copiedMode === 'fix' ? 'Copied fix' : 'Copy fix'}
-                  </button>
-                  <button
-                    type="button"
-                    className="copy-btn"
-                    onClick={(e) =>
-                      handleCopyText(e, diffData.unifiedPatch, 'patch')
-                    }
-                  >
-                    {copiedMode === 'patch' ? 'Copied patch' : 'Copy as patch'}
-                  </button>
-                </div>
-              </div>
-              <pre className="fix-code-pre fix-diff-pre">
-                <code>
-                  {diffData.beforeLines.map((line) => (
-                    <span
-                      key={`before-${line.lineNumber}`}
-                      className="diff-line diff-line-removed"
-                    >
-                      {`- ${line.text}\n`}
-                    </span>
-                  ))}
-                  {diffData.afterLines.map((line, idx) => (
-                    <span
-                      key={`after-${idx}`}
-                      className="diff-line diff-line-added"
-                    >
-                      {`+ ${line.text}\n`}
-                    </span>
-                  ))}
-                </code>
-              </pre>
-            </div>
-          )}
-        </div>
-      )}
-    </article>
-  )
-}
+const findingIdentity = (finding, filename) => finding.id || `${finding.file || filename}:${finding.line_start}:${finding.title}`
 
 export function FindingsTab({
   state,
   code = '',
   filename = 'snippet.py',
+  theme = 'light',
   isReadOnly = false,
   highlightedRange,
   selectedFindingId,
   onJumpToLines,
   onReplaceEditorCode,
+  onEditCode,
+  onClearSelectedFinding,
+  runError = '',
+  idleSeconds = 0,
+  canRetry = false,
+  onStopReview,
+  onRetryReview,
+  onNewReview,
 }) {
   const [selectedSeverities, setSelectedSeverities] = useState([])
   const [selectedCategories, setSelectedCategories] = useState([])
+  const [selectedTag, setSelectedTag] = useState('all')
+  const [sourceType, setSourceType] = useState('all')
+  const [verdict, setVerdict] = useState('all')
+  const [selectedFile, setSelectedFile] = useState('all')
   const [searchText, setSearchText] = useState('')
   const [groupBy, setGroupBy] = useState('none')
   const [sortBy, setSortBy] = useState('severity')
+  const [activeFindingId, setActiveFindingId] = useState(null)
+  const [railCollapsed, setRailCollapsed] = useState(false)
+  const [density, setDensity] = useState(() => { try { return window.localStorage.getItem('codereview_density') || 'comfortable' } catch { return 'comfortable' } })
+  const [showDismissed, setShowDismissed] = useState(false)
+  const [onlyFixable, setOnlyFixable] = useState(false)
+  const [dismissedState, setDismissedState] = useState(() => ({
+    key: `codereview-dismissed:${state.result?.id || state.result?.review_id || `${filename}-${state.result?.duration_ms || 'current'}`}`,
+    ids: (() => {
+      const key = `codereview-dismissed:${state.result?.id || state.result?.review_id || `${filename}-${state.result?.duration_ms || 'current'}`}`
+      try { return JSON.parse(window.localStorage.getItem(key) || '[]') } catch { return [] }
+    })(),
+  }))
+  const [dismissToast, setDismissToast] = useState(null)
+  const [traceOpen, setTraceOpen] = useState(false)
+  const selectedRowId = useRef(null)
   const [copiedMarkdown, setCopiedMarkdown] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [confirmReplace, setConfirmReplace] = useState(false)
@@ -283,9 +73,38 @@ export function FindingsTab({
     () => result?.findings || state.liveFindings || [],
     [result, state.liveFindings],
   )
+  const uncertainFindings = useMemo(
+    () => result?.uncertain_findings || [],
+    [result],
+  )
+  const dismissalKey = `codereview-dismissed:${state.result?.id || state.result?.review_id || `${filename}-${state.result?.duration_ms || 'current'}`}`
+  const dismissedIds = dismissedState.key === dismissalKey ? dismissedState.ids : (() => {
+    try { return JSON.parse(window.localStorage.getItem(dismissalKey) || '[]') } catch { return [] }
+  })()
+  const activeFindings = useMemo(() => findings.filter((finding) => showDismissed || !dismissedIds.includes(findingIdentity(finding, filename))), [findings, dismissedIds, showDismissed, filename])
 
-  const riskSummary = useMemo(() => computeRiskScore(findings), [findings])
-  const fixPlan = useMemo(() => planFixes(code, findings), [code, findings])
+  const availableTags = useMemo(() => {
+    const set = new Set()
+    for (const f of findings) {
+      for (const t of f.tags || []) {
+        set.add(t)
+      }
+    }
+    return Array.from(set).sort()
+  }, [findings])
+
+  const availableFiles = useMemo(() => {
+    const set = new Set()
+    for (const f of findings) {
+      if (f.file) {
+        set.add(f.file)
+      }
+    }
+    return Array.from(set).sort()
+  }, [findings])
+
+  const riskSummary = useMemo(() => computeRiskScore(activeFindings), [activeFindings])
+  const fixPlan = useMemo(() => planFixes(code, activeFindings), [code, activeFindings])
   const fixedFileText = useMemo(
     () => applyFixes(code, fixPlan.applicable),
     [code, fixPlan.applicable],
@@ -298,43 +117,109 @@ export function FindingsTab({
     fixPlan.applicable.length > 0 && !(isReadOnly && !code)
 
   const filteredFindings = useMemo(() => {
-    const query = searchText.trim().toLowerCase()
-    const filtered = findings.filter((item) => {
-      if (
-        selectedSeverities.length > 0 &&
-        !selectedSeverities.includes(item.severity)
-      ) {
-        return false
-      }
-      if (
-        selectedCategories.length > 0 &&
-        !selectedCategories.includes(item.category)
-      ) {
-        return false
-      }
-      if (query) {
-        const haystack = [
-          item.title,
-          item.description,
-          item.suggestion,
-          item.source,
-          item.category,
-        ]
-          .join(' ')
-          .toLowerCase()
-        if (!haystack.includes(query)) {
-          return false
-        }
-      }
-      return true
+    const eligible = onlyFixable ? activeFindings.filter((finding) => finding.fixed_code && finding.fix_validated !== false) : activeFindings
+    const filtered = filterFindings(eligible, {
+      severities: selectedSeverities,
+      categories: selectedCategories,
+      tags: selectedTag === 'all' ? [] : [selectedTag],
+      sourceType,
+      verdict,
+      file: selectedFile,
+      searchText,
     })
     return sortFindings(filtered, sortBy)
-  }, [findings, selectedSeverities, selectedCategories, searchText, sortBy])
+  }, [
+    activeFindings,
+    selectedSeverities,
+    selectedCategories,
+    selectedTag,
+    sourceType,
+    verdict,
+    selectedFile,
+    searchText,
+    sortBy,
+    onlyFixable,
+  ])
 
   const groupedFindings = useMemo(
     () => groupFindings(filteredFindings, groupBy),
     [filteredFindings, groupBy],
   )
+
+  const resolvedSelectedFinding = useMemo(() => {
+    if (filteredFindings.length === 0) {
+      return null
+    }
+    const targetId = selectedFindingId || activeFindingId
+    if (!targetId) {
+      return null
+    }
+    return filteredFindings.find((f) => f.id === targetId) || null
+  }, [filteredFindings, selectedFindingId, activeFindingId])
+
+  useEffect(() => {
+    if (!resolvedSelectedFinding) return undefined
+    function handleFindingKeys(event) {
+      const target = event.target
+      if ((target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setActiveFindingId(null)
+        onClearSelectedFinding?.()
+        requestAnimationFrame(() => [...document.querySelectorAll('[data-finding-id]')].find((row) => row.dataset.findingId === String(selectedRowId.current || ''))?.focus())
+      } else if (event.key === 'j' || event.key === 'ArrowDown' || event.key === 'k' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const current = filteredFindings.findIndex((item) => item.id === resolvedSelectedFinding.id)
+        const delta = event.key === 'j' || event.key === 'ArrowDown' ? 1 : -1
+        const next = filteredFindings[(current + delta + filteredFindings.length) % filteredFindings.length]
+        if (next) setActiveFindingId(next.id)
+      }
+    }
+    window.addEventListener('keydown', handleFindingKeys)
+    return () => window.removeEventListener('keydown', handleFindingKeys)
+  }, [resolvedSelectedFinding, filteredFindings, onClearSelectedFinding])
+
+  function applyOneFix(finding) {
+    if (!finding || finding.fix_validated === false || !finding.fixed_code || !code || !onReplaceEditorCode) return
+    if (!window.confirm(`Apply the suggested fix for “${finding.title || 'this finding'}”? Review the change before using it.`)) return
+    const plan = planFixes(code, [finding])
+    if (plan.applicable.length) onReplaceEditorCode(applyFixes(code, plan.applicable))
+  }
+
+  function persistDismissals(nextIds) {
+    setDismissedState({ key: dismissalKey, ids: nextIds })
+    try { window.localStorage.setItem(dismissalKey, JSON.stringify(nextIds)) } catch { /* Storage may be disabled. */ }
+  }
+
+  function dismissFinding(finding) {
+    const id = findingIdentity(finding, filename)
+    const nextIds = [...new Set([...dismissedIds, id])]
+    persistDismissals(nextIds)
+    setDismissToast({ id, title: finding.title })
+    const currentIndex = filteredFindings.findIndex((item) => item.id === finding.id)
+    const nextFinding = filteredFindings[currentIndex + 1] || filteredFindings[currentIndex - 1]
+    setActiveFindingId(nextFinding?.id || null)
+    onClearSelectedFinding?.()
+  }
+
+  function undoDismiss() {
+    if (!dismissToast) return
+    persistDismissals(dismissedIds.filter((id) => id !== dismissToast.id))
+    setDismissToast(null)
+  }
+
+  function selectFinding(finding, rowElement = null) {
+    selectedRowId.current = finding.id
+    if (rowElement) selectedRowId.current = finding.id
+    setActiveFindingId(finding.id || null)
+    onClearSelectedFinding?.()
+  }
+
+  function returnToFindings() {
+    setActiveFindingId(null)
+    onClearSelectedFinding?.()
+    requestAnimationFrame(() => [...document.querySelectorAll('[data-finding-id]')].find((row) => row.dataset.findingId === String(selectedRowId.current || ''))?.focus())
+  }
 
   if (state.status === 'idle') {
     return (
@@ -376,12 +261,19 @@ export function FindingsTab({
   const hasActiveFilters =
     selectedSeverities.length > 0 ||
     selectedCategories.length > 0 ||
+    selectedTag !== 'all' ||
+    sourceType !== 'all' ||
+    verdict !== 'all' ||
+    selectedFile !== 'all' ||
+    onlyFixable ||
+    showDismissed ||
     searchText.trim().length > 0
 
-  const sevCounts = result?.counts_by_severity || riskSummary.counts
-  const catCounts = result?.counts_by_category || {}
+  const sevCounts = riskSummary.counts
+  const catCounts = activeFindings.reduce((counts, finding) => { counts[finding.category] = (counts[finding.category] || 0) + 1; return counts }, {})
   const verifyMeta = state.verifyMeta
-  const exportDisabled = findings.length === 0
+  const exportDisabled = activeFindings.length === 0
+  const coverage = result?.coverage
 
   async function handleCopyMarkdown() {
     if (exportDisabled) {
@@ -390,7 +282,7 @@ export function FindingsTab({
     const markdown = buildMarkdownReport({
       filename,
       result,
-      findings,
+      findings: activeFindings,
     })
     try {
       await navigator.clipboard.writeText(markdown)
@@ -473,44 +365,8 @@ export function FindingsTab({
   }
 
   return (
-    <div className="findings-container">
-      <div className="export-toolbar" aria-label="Export findings">
-        <button
-          type="button"
-          className="btn-secondary btn-compact"
-          disabled={exportDisabled}
-          onClick={handleCopyMarkdown}
-        >
-          {copiedMarkdown ? 'Copied Markdown' : 'Copy report as Markdown'}
-        </button>
-        <button
-          type="button"
-          className="btn-secondary btn-compact"
-          disabled={exportDisabled}
-          onClick={handleDownloadJson}
-        >
-          Download JSON
-        </button>
-        <button
-          type="button"
-          className="btn-secondary btn-compact"
-          disabled={!combinedPatch || (isReadOnly && !code)}
-          onClick={handleDownloadPatch}
-        >
-          Download patch
-        </button>
-        <button
-          type="button"
-          className="btn-secondary btn-compact"
-          disabled={!canApplyFixes}
-          onClick={() => {
-            setPreviewOpen((prev) => !prev)
-            setConfirmReplace(false)
-          }}
-        >
-          Apply all safe fixes
-        </button>
-      </div>
+    <div className={`findings-container density-${density} ${resolvedSelectedFinding ? 'finding-detail-open' : ''}`}>
+      {runError && <p className="inline-error" role="alert">{runError}</p>}
 
       {previewOpen && (
         <section
@@ -593,6 +449,14 @@ export function FindingsTab({
         </section>
       )}
 
+      {coverage?.truncated && (
+        <div className="banner banner-amber" role="status">
+          Coverage notice: reviewed {coverage.chunks_reviewed} of{' '}
+          {coverage.chunks_total} chunks ({coverage.chars_reviewed.toLocaleString()}{' '}
+          of {coverage.chars_total.toLocaleString()} chars).
+        </div>
+      )}
+
       {result?.degraded && (
         <div className="banner banner-degraded" role="alert">
           <div className="banner-degraded-title">
@@ -631,32 +495,15 @@ export function FindingsTab({
             />
 
             <div className="summary-dashboard-details">
+              <div className="review-meta-line">{state.sourceLabel || 'Review'} · {filename}{result?.duration_ms != null ? ` · ${(result.duration_ms / 1000).toFixed(1)}s` : ''}{result?.llm_calls_used != null ? ` · ${result.llm_calls_used} model calls` : ''}</div>
               <div className="summary-counts-row">
                 <div className="summary-total">
-                  <span className="summary-number">{findings.length}</span>
+                  <span className="summary-number">{activeFindings.length}</span>
                   <span className="summary-label">Total findings</span>
                 </div>
 
                 <div className="summary-badges">
-                  {(sevCounts.critical || 0) > 0 && (
-                    <span className="severity-pill sev-critical">
-                      !! Critical: {sevCounts.critical}
-                    </span>
-                  )}
-                  <span className="severity-pill sev-high">
-                    ! High: {sevCounts.high || 0}
-                  </span>
-                  <span className="severity-pill sev-medium">
-                    ▲ Medium: {sevCounts.medium || 0}
-                  </span>
-                  <span className="severity-pill sev-low">
-                    • Low: {sevCounts.low || 0}
-                  </span>
-                  {(sevCounts.info || 0) > 0 && (
-                    <span className="severity-pill sev-info">
-                      i Info: {sevCounts.info}
-                    </span>
-                  )}
+                  {Object.entries({ critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' }).map(([severity, label]) => <button key={severity} type="button" className={`severity-pill sev-${severity} ${selectedSeverities.includes(severity) ? 'active' : ''}`} aria-label={severity} aria-pressed={selectedSeverities.includes(severity)} onClick={() => toggleItem(selectedSeverities, setSelectedSeverities, severity)}>{label} {sevCounts[severity] || 0}</button>)}
                 </div>
               </div>
 
@@ -680,101 +527,61 @@ export function FindingsTab({
                 <p className="summary-text">{result.summary}</p>
               )}
             </div>
+            <div className="findings-overview-actions">
+              <Popover label="Export findings" trigger="Export ▾"><button type="button" disabled={exportDisabled} title={exportDisabled ? 'There are no visible findings to export' : 'Copy a Markdown report'} onClick={handleCopyMarkdown}>{copiedMarkdown ? 'Copied Markdown' : 'Copy report as Markdown'}</button><button type="button" disabled={exportDisabled} title={exportDisabled ? 'There are no visible findings to export' : 'Download findings as JSON'} onClick={handleDownloadJson}>Download JSON</button><button type="button" disabled={!combinedPatch || (isReadOnly && !code)} title={!combinedPatch ? 'No suggested patch is available' : isReadOnly && !code ? 'Source not stored; cannot build a patch for this saved review' : 'Download suggested patch'} onClick={handleDownloadPatch}>Download patch</button></Popover>
+              <button type="button" className="btn-primary btn-compact" disabled={!canApplyFixes} title={!canApplyFixes ? isReadOnly && !code ? "Source not stored; can't apply fixes to a saved review" : 'No validated safe fixes are available' : 'Preview and apply validated safe fixes'} onClick={() => setPreviewOpen((prev) => !prev)}>Apply safe fixes</button>
+              {!isReadOnly && <button type="button" className="btn-secondary btn-compact" onClick={onEditCode}>Edit code & re-run</button>}
+              <button type="button" className="btn-secondary btn-compact" onClick={() => setTraceOpen(true)}>View agent trace</button>
+              {!isReadOnly && <button type="button" className="btn-secondary btn-compact findings-new-review" onClick={onNewReview}>New review</button>}
+            </div>
           </div>
         </div>
       )}
 
-      <div className="filters-bar" role="region" aria-label="Filter findings">
-        <div className="filters-top-row">
-          <input
-            type="search"
-            className="text-input search-input"
-            aria-label="Search findings"
-            placeholder="Search title, description, or source..."
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-          />
-
-          <div className="organize-controls">
-            <select
-              className="select-input organize-select"
-              aria-label="Group findings by"
-              value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value)}
-            >
-              <option value="none">Group: None</option>
-              <option value="severity">Group: Severity</option>
-              <option value="category">Group: Category</option>
-              <option value="source">Group: Source</option>
-            </select>
-
-            <select
-              className="select-input organize-select"
-              aria-label="Sort findings by"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-            >
-              <option value="severity">Sort: Severity</option>
-              <option value="line">Sort: Line</option>
-              <option value="category">Sort: Category</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="chip-groups">
-          <div className="chip-row" role="group" aria-label="Filter by severity">
-            {SEVERITIES.map((sev) => {
-              const active = selectedSeverities.includes(sev)
-              return (
-                <button
-                  key={sev}
-                  type="button"
-                  className={`filter-chip ${active ? 'active' : ''}`}
-                  aria-pressed={active}
-                  onClick={() =>
-                    toggleItem(selectedSeverities, setSelectedSeverities, sev)
-                  }
-                >
-                  {sev}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="chip-row" role="group" aria-label="Filter by category">
-            {CATEGORIES.map((cat) => {
-              const active = selectedCategories.includes(cat)
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`filter-chip ${active ? 'active' : ''}`}
-                  aria-pressed={active}
-                  onClick={() =>
-                    toggleItem(selectedCategories, setSelectedCategories, cat)
-                  }
-                >
-                  {cat}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {hasActiveFilters && (
-          <button
-            type="button"
-            className="reset-filters-btn"
-            onClick={() => {
-              setSelectedSeverities([])
-              setSelectedCategories([])
-              setSearchText('')
-            }}
-          >
-            Reset filters
-          </button>
-        )}
-      </div>
+      <FindingsFilters
+        searchText={searchText}
+        onSearchTextChange={setSearchText}
+        groupBy={groupBy}
+        onGroupByChange={setGroupBy}
+        sortBy={sortBy}
+        onSortByChange={setSortBy}
+        selectedSeverities={selectedSeverities}
+        onToggleSeverity={(sev) =>
+          toggleItem(selectedSeverities, setSelectedSeverities, sev)
+        }
+        selectedCategories={selectedCategories}
+        onToggleCategory={(cat) =>
+          toggleItem(selectedCategories, setSelectedCategories, cat)
+        }
+        selectedTag={selectedTag}
+        onTagChange={setSelectedTag}
+        availableTags={availableTags}
+        sourceType={sourceType}
+        onSourceTypeChange={setSourceType}
+        verdict={verdict}
+        onVerdictChange={setVerdict}
+        selectedFile={selectedFile}
+        onFileChange={setSelectedFile}
+        availableFiles={availableFiles}
+        hasActiveFilters={hasActiveFilters}
+        onlyFixable={onlyFixable}
+        onOnlyFixableChange={setOnlyFixable}
+        showDismissed={showDismissed}
+        onShowDismissedChange={setShowDismissed}
+        onResetFilters={() => {
+          setSelectedSeverities([])
+          setSelectedCategories([])
+          setSelectedTag('all')
+          setSourceType('all')
+          setVerdict('all')
+          setSelectedFile('all')
+          setSearchText('')
+          setOnlyFixable(false)
+          setShowDismissed(false)
+        }}
+        density={density}
+        onDensityChange={(value) => { setDensity(value); try { window.localStorage.setItem('codereview_density', value); document.documentElement.dataset.density = value } catch { /* Storage can be disabled. */ } }}
+      />
 
       {findings.length === 0 ? (
         <div className="empty-state">
@@ -785,44 +592,58 @@ export function FindingsTab({
         </div>
       ) : filteredFindings.length === 0 ? (
         <div className="empty-state">
-          <p className="empty-title">No matching findings</p>
+          <p className="empty-title">{activeFindings.length === 0 ? 'All findings are dismissed' : 'No results match your filters'}</p>
           <p className="empty-subtitle">
-            Try clearing some severity/category filters or changing your search
-            query.
+            {activeFindings.length === 0 ? 'Show dismissed findings to review or restore them.' : 'Clear filters or change your search to see more findings.'}
           </p>
+          {activeFindings.length === 0 && <button type="button" className="btn-secondary btn-compact" onClick={() => setShowDismissed(true)}>Show dismissed</button>}
+          {hasActiveFilters && <button type="button" className="btn-secondary btn-compact" onClick={() => { setSelectedSeverities([]); setSelectedCategories([]); setSelectedTag('all'); setSourceType('all'); setVerdict('all'); setSelectedFile('all'); setSearchText(''); setOnlyFixable(false) }}>Clear filters</button>}
         </div>
       ) : (
-        <div className="findings-groups">
-          {groupedFindings.map((group) => (
-            <div key={group.key} className="findings-group">
-              {groupBy !== 'none' && (
-                <h3 className="findings-group-heading">
-                  <span>{group.label}</span>
-                  <span className="tab-count">{group.items.length}</span>
-                </h3>
-              )}
-              <div className="findings-list">
-                {group.items.map((finding, idx) => {
-                  const isCardSelected =
-                    (selectedFindingId && finding.id === selectedFindingId) ||
-                    (highlightedRange?.start != null &&
-                      highlightedRange.start === finding.line_start)
-                  return (
-                    <FindingCard
-                      key={finding.id || `${group.key}-finding-${idx}`}
-                      finding={finding}
-                      code={code}
-                      filename={filename}
-                      isSelected={Boolean(isCardSelected)}
-                      onJumpToLines={onJumpToLines}
-                    />
-                  )
-                })}
-              </div>
-            </div>
-          ))}
+        <div className={`findings-split-layout ${resolvedSelectedFinding ? 'has-selected-finding' : ''}`}>
+          {resolvedSelectedFinding ? <aside className={`finding-rail ${railCollapsed ? 'is-collapsed' : ''}`} aria-label="Findings navigation">
+            <div className="finding-rail-header"><button type="button" className="btn-secondary btn-compact finding-rail-back" onClick={returnToFindings}>← All findings</button><button type="button" className="icon-btn" aria-label={railCollapsed ? 'Expand findings rail' : 'Collapse findings rail'} title={railCollapsed ? 'Expand findings rail' : 'Collapse findings rail'} onClick={() => setRailCollapsed((value) => !value)}>{railCollapsed ? '›' : '‹'}</button></div>
+            {filteredFindings.map((item) => <button key={item.id || `${item.title}-${item.line_start}`} type="button" data-finding-id={item.id} className={`finding-rail-item ${item.id === resolvedSelectedFinding.id ? 'active' : ''}`} aria-label={`${item.severity || 'info'}: ${item.title || 'Untitled finding'}, line ${item.line_start || 'unknown'}`} aria-current={item.id === resolvedSelectedFinding.id ? 'true' : undefined} onClick={() => selectFinding(item)}><span className={`rail-severity-dot sev-dot-${item.severity || 'info'}`} /><span>{(item.title || 'Untitled finding').slice(0, 36)}{(item.title || '').length > 36 ? '…' : ''}</span><small>{item.line_start || '—'}</small></button>)}
+          </aside> : <FindingList
+            groupedFindings={groupedFindings}
+            groupBy={groupBy}
+            filename={filename}
+            selectedId={resolvedSelectedFinding?.id || null}
+            highlightedRange={highlightedRange}
+            onSelectFinding={(item, rowElement) => {
+              selectFinding(item, rowElement)
+              if (item.line_start) {
+                onJumpToLines?.(item.line_start, item.line_end)
+              }
+            }}
+            onJumpToLines={onJumpToLines}
+          />}
+          {resolvedSelectedFinding && <FindingDetail
+            finding={resolvedSelectedFinding}
+            code={code}
+            filename={filename}
+            theme={theme}
+            onJumpToLines={onJumpToLines}
+            onBack={returnToFindings}
+            findingIndex={filteredFindings.findIndex((item) => item.id === resolvedSelectedFinding.id)}
+            findingCount={filteredFindings.length}
+            onPrevious={() => { const index = filteredFindings.findIndex((item) => item.id === resolvedSelectedFinding.id); setActiveFindingId(filteredFindings[(index - 1 + filteredFindings.length) % filteredFindings.length]?.id) }}
+            onNext={() => { const index = filteredFindings.findIndex((item) => item.id === resolvedSelectedFinding.id); setActiveFindingId(filteredFindings[(index + 1) % filteredFindings.length]?.id) }}
+            onApplyFix={isReadOnly ? undefined : applyOneFix}
+            onDismiss={dismissFinding}
+          />}
         </div>
       )}
+
+      {dismissToast && <div className="dismiss-toast" role="status"><span>Dismissed “{dismissToast.title || 'finding'}”</span><button type="button" onClick={undoDismiss}>Undo</button></div>}
+
+      {traceOpen && <div className="trace-drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setTraceOpen(false) }}><aside className="trace-drawer" role="dialog" aria-modal="true" aria-label="Agent trace"><header><div><p className="eyebrow">Review diagnostics</p><h2>Agent trace</h2></div><button type="button" className="icon-btn" aria-label="Close agent trace" onClick={() => setTraceOpen(false)}>×</button></header><AgentTraceTab state={state} idleSeconds={idleSeconds} canRetry={canRetry} onStopClick={onStopReview} onRetryClick={onRetryReview} /></aside></div>}
+
+      <UncertainFindingsSection
+        uncertainFindings={uncertainFindings}
+        filename={filename}
+        onJumpToLines={onJumpToLines}
+      />
     </div>
   )
 }

@@ -2,7 +2,8 @@
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
-  padding: var(--space-4) var(--space-6);
+  min-height: 56px;
+  padding: 0.45rem var(--space-4);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -38,10 +39,25 @@
 
 .brand-title {
   margin: 0;
-  font-size: var(--text-xl);
+  font-size: var(--text-lg);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+}
+
+.model-name-chip {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+@media (max-width: 700px) {
+  .app-header {
+    padding-inline: var(--space-3);
+  }
+
+  .header-badges .model-name-chip {
+    display: none;
+  }
 }
 
 .brand-subtitle {

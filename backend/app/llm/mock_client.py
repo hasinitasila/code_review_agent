@@ -7,11 +7,9 @@ from typing import Any, TypeVar
 from pydantic import BaseModel
 
 from app.agent.prompts import (
-    PlanReason,
-    ReviewPlan,
     SpecialistFindingItem,
     SpecialistTurn,
-    VerifiedFindingItem,
+    VerifierDecisionItem,
     VerifierOutput,
 )
 from app.agent.dedup import merge_duplicate_findings
@@ -72,6 +70,10 @@ def _scan_security(start_line: int, code: str) -> list[SpecialistFindingItem]:
                             line_end=ln,
                             suggestion="Replace eval()/exec() with ast.literal_eval() or explicit parsing.",
                             fixed_code="ast.literal_eval(expression)",
+                            evidence="",
+                            confidence="high",
+                            impact="Potential defect or risk in reviewed code.",
+                            tags=["input-validation"],
                         )
                     )
             elif isinstance(node, ast.Assign):
@@ -93,6 +95,10 @@ def _scan_security(start_line: int, code: str) -> list[SpecialistFindingItem]:
                                     line_end=ln,
                                     suggestion="Load secrets from environment variables or a secret manager.",
                                     fixed_code=f'{target.id} = os.environ["{target.id.upper()}"]',
+                                    evidence="",
+                                    confidence="high",
+                                    impact="Potential defect or risk in reviewed code.",
+                                    tags=["auth"],
                                 )
                             )
             elif isinstance(node, ast.JoinedStr):
@@ -112,6 +118,10 @@ def _scan_security(start_line: int, code: str) -> list[SpecialistFindingItem]:
                             line_end=ln,
                             suggestion="Use parameterized SQL placeholders (?) instead of f-string interpolation.",
                             fixed_code='cursor.execute("SELECT ... WHERE username = ?", (username,))',
+                            evidence="",
+                            confidence="high",
+                            impact="Potential defect or risk in reviewed code.",
+                            tags=["sql", "input-validation"],
                         )
                     )
             elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
@@ -128,6 +138,10 @@ def _scan_security(start_line: int, code: str) -> list[SpecialistFindingItem]:
                             line_start=ln,
                             line_end=ln,
                             suggestion="Pass parameters as a tuple to cursor.execute().",
+                            evidence="",
+                            confidence="high",
+                            impact="Potential defect or risk in reviewed code.",
+                            tags=["input-validation"],
                         )
                     )
         return items
@@ -145,6 +159,9 @@ def _scan_security(start_line: int, code: str) -> list[SpecialistFindingItem]:
                     line_start=ln,
                     line_end=ln,
                     suggestion="Avoid eval()/exec() and use safe structured parsing.",
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
                 )
             )
     return items
@@ -165,6 +182,9 @@ def _scan_bugs(start_line: int, code: str) -> list[SpecialistFindingItem]:
                 line_start=err_line,
                 line_end=err_line,
                 suggestion="Fix the syntax error near this line.",
+                evidence="",
+                confidence="high",
+                impact="Potential defect or risk in reviewed code.",
             )
         ]
 
@@ -195,6 +215,10 @@ def _scan_bugs(start_line: int, code: str) -> list[SpecialistFindingItem]:
                     line_end=ln,
                     suggestion="Catch specific exception types such as OSError or ValueError.",
                     fixed_code="except Exception as exc:",
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
+                    tags=["error-handling"],
                 )
             )
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -214,6 +238,10 @@ def _scan_bugs(start_line: int, code: str) -> list[SpecialistFindingItem]:
                             line_end=ln,
                             suggestion="Default to None and initialize a new collection inside the function body.",
                             fixed_code=f"def {node.name}(..., items=None):\n    if items is None:\n        items = []",
+                            evidence="",
+                            confidence="high",
+                            impact="Potential defect or risk in reviewed code.",
+                            tags=["input-validation"],
                         )
                     )
                     break
@@ -237,6 +265,10 @@ def _scan_bugs(start_line: int, code: str) -> list[SpecialistFindingItem]:
                     line_end=ln,
                     suggestion="Wrap file access in 'with open(...) as handle:' and handle OSError.",
                     fixed_code='with open(path, "r", encoding="utf-8") as handle:\n    return handle.read()',
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
+                    tags=["resource-leak"],
                 )
             )
 
@@ -273,6 +305,10 @@ def _scan_performance(start_line: int, code: str) -> list[SpecialistFindingItem]
                             line_end=ln_end,
                             suggestion="Precompute a set or dict lookup before the outer loop.",
                             fixed_code="blocked_set = set(blocked_ids)\nreturn [o for o in orders if o['id'] in blocked_set]",
+                            evidence="",
+                            confidence="high",
+                            impact="Potential defect or risk in reviewed code.",
+                            tags=["input-validation"],
                         )
                     )
                     break
@@ -304,6 +340,10 @@ def _scan_style(start_line: int, code: str) -> list[SpecialistFindingItem]:
                         line_start=ln,
                         line_end=start_line + end_ln - 1,
                         suggestion="Extract cohesive helper functions for validation, filtering, and formatting.",
+                        evidence="",
+                        confidence="high",
+                        impact="Potential defect or risk in reviewed code.",
+                        tags=["maintainability"],
                     )
                 )
     return items
@@ -336,6 +376,9 @@ def _scan_js_ts_security_mock(start_line: int, code: str) -> list[SpecialistFind
                     line_end=ln,
                     suggestion="Replace eval()/new Function() with JSON.parse() or explicit logic.",
                     fixed_code="JSON.parse(input)",
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
                 )
             )
         elif re.search(r"\.innerHTML\s*=|\bdocument\.write\s*\(", raw_line):
@@ -349,6 +392,9 @@ def _scan_js_ts_security_mock(start_line: int, code: str) -> list[SpecialistFind
                     line_end=ln,
                     suggestion="Use textContent or sanitize HTML before inserting into the DOM.",
                     fixed_code="element.textContent = userInput",
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
                 )
             )
     return items
@@ -372,6 +418,9 @@ def _scan_js_ts_bugs_mock(start_line: int, code: str, language: str) -> list[Spe
                     line_start=ln,
                     line_end=ln,
                     suggestion="Replace '==' with strict equality '==='.",
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
                 )
             )
         if re.search(r"\basync\s+function\b", raw_line):
@@ -387,6 +436,10 @@ def _scan_js_ts_bugs_mock(start_line: int, code: str, language: str) -> list[Spe
                         line_start=ln,
                         line_end=ln,
                         suggestion="Await the Promise and handle rejection with try/catch.",
+                        evidence="",
+                        confidence="high",
+                        impact="Potential defect or risk in reviewed code.",
+                        tags=["maintainability"],
                     )
                 )
         if language == "typescript" and re.search(r"\bas\s+any\b|:\s*any\b", raw_line):
@@ -399,6 +452,9 @@ def _scan_js_ts_bugs_mock(start_line: int, code: str, language: str) -> list[Spe
                     line_start=ln,
                     line_end=ln,
                     suggestion="Replace 'any' with a specific interface or 'unknown' with type narrowing.",
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
                 )
             )
         if language == "typescript" and re.search(r"\w+!\.", raw_line):
@@ -411,6 +467,9 @@ def _scan_js_ts_bugs_mock(start_line: int, code: str, language: str) -> list[Spe
                     line_start=ln,
                     line_end=ln,
                     suggestion="Guard against null/undefined or use optional chaining ('?.').",
+                    evidence="",
+                    confidence="high",
+                    impact="Potential defect or risk in reviewed code.",
                 )
             )
     return items
@@ -433,6 +492,10 @@ def _scan_js_ts_performance_mock(start_line: int, code: str) -> list[SpecialistF
                         line_start=ln,
                         line_end=min(start_line + len(lines) - 1, ln + 4),
                         suggestion="Precompute a Set or Map for O(1) lookups.",
+                        evidence="",
+                        confidence="high",
+                        impact="Potential defect or risk in reviewed code.",
+                        tags=["maintainability"],
                     )
                 )
                 break
@@ -468,10 +531,6 @@ class MockLLMClient(LLMClient):
     def generate_json(self, system: str, prompt: str, schema: type[T]) -> T:
         time.sleep(self._delay_seconds)
 
-        if schema is ReviewPlan or issubclass(schema, ReviewPlan):
-            self._maybe_simulate_failure("planner")
-            return schema.model_validate(self._mock_plan(prompt).model_dump())
-
         if schema is SpecialistTurn or issubclass(schema, SpecialistTurn):
             cat_match = re.search(r"'(\w+)' Specialist", system)
             category = cat_match.group(1) if cat_match else "bug"
@@ -494,43 +553,6 @@ class MockLLMClient(LLMClient):
             f"MockLLMClient does not support schema {schema.__name__}."
         )
 
-    def _mock_plan(self, prompt: str) -> ReviewPlan:
-        chunk_count = 1
-        chunks_match = re.search(r"Chunks:\s*(\[.*?\])\n", prompt, flags=re.DOTALL)
-        if chunks_match:
-            try:
-                parsed_chunks = json.loads(chunks_match.group(1))
-                chunk_count = max(1, len(parsed_chunks))
-            except json.JSONDecodeError:
-                chunk_count = 1
-
-        return ReviewPlan(
-            specialists=["bug", "security", "performance", "style"],
-            chunk_indices=list(range(chunk_count)),
-            reasons=[
-                PlanReason(
-                    target="bug",
-                    reason="Check control flow, defaults, error handling, and resource management.",
-                ),
-                PlanReason(
-                    target="security",
-                    reason="Audit input handling, secrets, and dynamic execution sinks.",
-                ),
-                PlanReason(
-                    target="performance",
-                    reason="Inspect loops and membership lookups for scaling bottlenecks.",
-                ),
-                PlanReason(
-                    target="style",
-                    reason="Review imports, function length, and maintainability.",
-                ),
-            ],
-            reasoning=(
-                f"Planning review across {chunk_count} chunk(s) with all four specialists "
-                "based on observed code metrics and static analysis signals."
-            ),
-        )
-
     def _mock_specialist(self, system: str, prompt: str) -> SpecialistTurn:
         cat_match = re.search(r"'(\w+)' Specialist", system)
         category: Category = cat_match.group(1) if cat_match else "bug"  # type: ignore[assignment]
@@ -539,22 +561,32 @@ class MockLLMClient(LLMClient):
 
         findings: list[SpecialistFindingItem] = []
         for start_line, code_text in blocks:
+            block_findings: list[SpecialistFindingItem] = []
             if lang in ("javascript", "typescript"):
                 if category == "security":
-                    findings.extend(_scan_js_ts_security_mock(start_line, code_text))
+                    block_findings.extend(_scan_js_ts_security_mock(start_line, code_text))
                 elif category == "bug":
-                    findings.extend(_scan_js_ts_bugs_mock(start_line, code_text, lang))
+                    block_findings.extend(_scan_js_ts_bugs_mock(start_line, code_text, lang))
                 elif category == "performance":
-                    findings.extend(_scan_js_ts_performance_mock(start_line, code_text))
+                    block_findings.extend(_scan_js_ts_performance_mock(start_line, code_text))
             else:
                 if category == "security":
-                    findings.extend(_scan_security(start_line, code_text))
+                    block_findings.extend(_scan_security(start_line, code_text))
                 elif category == "bug":
-                    findings.extend(_scan_bugs(start_line, code_text))
+                    block_findings.extend(_scan_bugs(start_line, code_text))
                 elif category == "performance":
-                    findings.extend(_scan_performance(start_line, code_text))
+                    block_findings.extend(_scan_performance(start_line, code_text))
                 elif category == "style":
-                    findings.extend(_scan_style(start_line, code_text))
+                    block_findings.extend(_scan_style(start_line, code_text))
+
+            code_lines = code_text.splitlines()
+            for item in block_findings:
+                if not item.evidence and item.line_start is not None and code_lines:
+                    s_idx = max(0, item.line_start - start_line)
+                    e_idx = min(len(code_lines), max(s_idx + 1, (item.line_end or item.line_start) - start_line + 1))
+                    snippet = "\n".join(code_lines[s_idx : min(e_idx, s_idx + 3)]).strip()
+                    item = item.model_copy(update={"evidence": snippet or code_lines[min(s_idx, len(code_lines) - 1)].strip()})
+                findings.append(item)
 
         return SpecialistTurn(
             action="final",
@@ -567,41 +599,45 @@ class MockLLMClient(LLMClient):
 
     def _mock_verifier(self, prompt: str) -> VerifierOutput:
         marker = "Candidate findings ("
-        candidates: list[Finding] = []
+        raw_candidates: list[dict] = []
         idx = prompt.find(marker)
         if idx != -1:
             bracket_start = prompt.find("[", idx)
-            end_marker = prompt.rfind("\n\nReturn JSON")
+            end_marker = prompt.rfind("\n\nCode windows")
+            if end_marker == -1:
+                end_marker = prompt.rfind("\n\nReturn JSON")
             if bracket_start != -1 and end_marker != -1:
                 raw_json = prompt[bracket_start:end_marker].strip()
                 try:
-                    raw_list = json.loads(raw_json)
-                    candidates = [Finding.model_validate(item) for item in raw_list]
+                    raw_candidates = json.loads(raw_json)
                 except Exception:
-                    candidates = []
+                    raw_candidates = []
 
-        merged, merged_count = merge_duplicate_findings(candidates)
-        verified_items = [
-            VerifiedFindingItem(**item.model_dump()) for item in merged
+        decisions = [
+            VerifierDecisionItem(
+                id=str(item.get("id") or ""),
+                decision="keep",
+                verdict="confirmed",
+                reason="Verified against candidate evidence and code window.",
+            )
+            for item in raw_candidates
+            if item.get("id")
         ]
 
-        if not verified_items:
+        if not raw_candidates:
             summary = (
                 "Static checks and specialist agents completed with no actionable issues found. "
                 "The reviewed code follows safe and maintainable patterns."
             )
         else:
-            cats = sorted({item.category for item in verified_items})
+            cats = sorted({str(item.get("category") or "bug") for item in raw_candidates})
             summary = (
-                f"Review identified {len(verified_items)} verified issue(s) across "
-                f"{', '.join(cats)} after merging {merged_count} duplicate finding(s). "
+                f"Review identified {len(raw_candidates)} candidate issue(s) across "
+                f"{', '.join(cats)}. "
                 "Prioritize high-severity security and bug fixes first before addressing style improvements."
             )
 
         return VerifierOutput(
-            findings=verified_items,
-            merged_count=merged_count,
-            dropped_count=0,
-            dropped_reasons=[],
+            decisions=decisions,
             summary=summary,
         )

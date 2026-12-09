@@ -98,7 +98,7 @@ describe('Step 14a applyFixes and FindingsTab safe fix preview', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Apply all safe fixes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply safe fixes' }))
     expect(screen.getByRole('region', { name: 'Safe fixes preview' })).toBeInTheDocument()
     expect(
       screen.getByText(/Fixes are suggested by an AI and unverified, review before use/i),

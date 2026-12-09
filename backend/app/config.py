@@ -44,6 +44,11 @@ class Settings(BaseModel):
     # Optional Semgrep analyzer (off by default; can be unreliable on native Windows)
     semgrep_enabled: bool = False
 
+    # Optional LLM pricing ($ per 1M tokens) for estimated run cost
+    llm_price_input_per_mtok: float | None = Field(default=None, ge=0.0)
+    llm_price_output_per_mtok: float | None = Field(default=None, ge=0.0)
+    context_max_chars: int = Field(default=2500, ge=200, le=20000)
+
     # Batch review, zip extraction, and GitHub fetch limits
     max_files_per_batch: int = Field(default=10, ge=1, le=50)
     max_zip_bytes: int = Field(default=2_000_000, ge=1024, le=20_000_000)
@@ -127,6 +132,17 @@ def load_settings() -> Settings:
         review_db_path=os.getenv("REVIEW_DB_PATH", ""),
         semgrep_enabled=os.getenv("SEMGREP_ENABLED", "false").strip().lower()
         in {"1", "true", "yes", "on"},
+        llm_price_input_per_mtok=(
+            float(os.getenv("LLM_PRICE_INPUT_PER_MTOK", "").strip())
+            if os.getenv("LLM_PRICE_INPUT_PER_MTOK", "").strip()
+            else None
+        ),
+        llm_price_output_per_mtok=(
+            float(os.getenv("LLM_PRICE_OUTPUT_PER_MTOK", "").strip())
+            if os.getenv("LLM_PRICE_OUTPUT_PER_MTOK", "").strip()
+            else None
+        ),
+        context_max_chars=int(os.getenv("CONTEXT_MAX_CHARS", "2500")),
         max_files_per_batch=int(os.getenv("MAX_FILES_PER_BATCH", "10")),
         max_zip_bytes=int(os.getenv("MAX_ZIP_BYTES", "2000000")),
         max_zip_entries=int(os.getenv("MAX_ZIP_ENTRIES", "500")),

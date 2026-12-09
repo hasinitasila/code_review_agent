@@ -7,6 +7,7 @@ export function useBackendStatus(apiBaseUrl = '') {
   const [backendStatus, setBackendStatus] = useState('checking')
   const [llmMode, setLlmMode] = useState(null)
   const [modelName, setModelName] = useState('')
+  const [keyConfigured, setKeyConfigured] = useState(false)
   const [maxCodeChars, setMaxCodeChars] = useState(DEFAULT_MAX_CODE_CHARS)
   const [batchLimits, setBatchLimits] = useState({
     maxFilesPerBatch: 10,
@@ -31,6 +32,7 @@ export function useBackendStatus(apiBaseUrl = '') {
           const cfg = await configRes.json()
           setLlmMode(cfg.mock_mode ? 'mock' : 'live')
           setModelName(cfg.model || '')
+          setKeyConfigured(Boolean(cfg.key_configured))
           if (typeof cfg.max_code_chars === 'number') {
             setMaxCodeChars(cfg.max_code_chars)
           }
@@ -83,6 +85,7 @@ export function useBackendStatus(apiBaseUrl = '') {
     backendStatus,
     llmMode,
     modelName,
+    keyConfigured,
     maxCodeChars,
     batchLimits,
     refreshBackendStatus: checkBackendStatus,

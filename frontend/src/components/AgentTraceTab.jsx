@@ -90,8 +90,41 @@ export function AgentTraceTab({
     )
   }
 
+  const specialistKeys = ['bug', 'security', 'performance', 'style']
+  const specialistsStarted = specialistKeys.some(
+    (key) => state.agents[key]?.status !== 'waiting',
+  )
+  const specialistsDone =
+    specialistsStarted &&
+    specialistKeys.every((key) =>
+      ['done', 'failed', 'skipped'].includes(state.agents[key]?.status),
+    )
+  const pipelineSteps = [
+    { label: 'Prepare', done: state.events.some((event) => event.type === 'started') },
+    { label: 'Static analysis', done: (state.analyzerStatuses || []).length > 0 || Boolean(state.plan) },
+    { label: 'Planning', done: Boolean(state.plan) },
+    { label: 'Specialists', done: specialistsDone },
+    { label: 'Verifier', done: state.agents.verifier?.status === 'done' || state.verifyMeta != null },
+    { label: 'Done', done: state.status === 'done' },
+  ]
+  const activeStep = pipelineSteps.findIndex((step) => !step.done)
+
   return (
     <div className="trace-container">
+      <ol className="review-stepper" aria-label="Review pipeline progress">
+        {pipelineSteps.map((step, index) => {
+          const stepState = step.done ? 'done' : index === activeStep && state.status === 'running' ? 'active' : 'pending'
+          return (
+            <li key={step.label} className={`review-step review-step-${stepState}`} aria-current={stepState === 'active' ? 'step' : undefined}>
+              <span className="review-step-marker" aria-hidden="true">{step.done ? '✓' : index + 1}</span>
+              <span>{step.label}</span>
+            </li>
+          )
+        })}
+      </ol>
+      {state.status === 'running' && (
+        <p className="trace-idle-indicator" role="status">No new agent activity for {idleSeconds}s</p>
+      )}
       {state.status === 'cancelled' && (
         <div className="banner banner-neutral" role="status">
           <strong>Review cancelled</strong> — partial trace and any findings

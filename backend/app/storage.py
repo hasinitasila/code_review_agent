@@ -19,16 +19,21 @@ from app.config import BACKEND_DIR, Settings
 from app.schemas import (
     DeleteReviewResponse,
     HistorySettings,
+    LLMCallMetricRecord,
+    MetricsRunDetailResponse,
+    MetricsRunListResponse,
     ReviewDetailRecord,
     ReviewListResponse,
     ReviewRequest,
     ReviewResult,
+    ReviewRunMetricRecord,
     ReviewSummaryRecord,
+    StatsSummaryResponse,
 )
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULT_DB_RELATIVE_PATH = Path("data") / "reviews.db"
 
 _DB_LOCK = threading.Lock()
@@ -54,6 +59,15 @@ def validate_review_id(review_id: str) -> str:
     except (ValueError, AttributeError, TypeError) as exc:
         raise ValueError("Invalid review ID format; expected UUID.") from exc
     return str(parsed)
+
+
+def _review_id_variants(review_id: str) -> tuple[str, str]:
+    """Return (hyphenated_uuid, hex_uuid) for looking up either representation."""
+    try:
+        parsed = uuid.UUID(str(review_id).strip())
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ValueError("Invalid review ID format; expected UUID.") from exc
+    return str(parsed), parsed.hex
 
 
 @contextmanager
@@ -129,6 +143,59 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_reviews_created_at ON reviews(created_at DESC)"
     )
 
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS review_runs (
+            run_id TEXT PRIMARY KEY,
+            started_at TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            language TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            model TEXT NOT NULL,
+            status TEXT NOT NULL,
+            degraded INTEGER NOT NULL DEFAULT 0,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            llm_calls INTEGER NOT NULL DEFAULT 0,
+            chunks_total INTEGER NOT NULL DEFAULT 0,
+            chunks_reviewed INTEGER NOT NULL DEFAULT 0,
+            findings_candidates INTEGER NOT NULL DEFAULT 0,
+            findings_retained INTEGER NOT NULL DEFAULT 0,
+            findings_merged INTEGER NOT NULL DEFAULT 0,
+            findings_rejected INTEGER NOT NULL DEFAULT 0,
+            est_cost REAL
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_review_runs_started_at ON review_runs(started_at DESC)"
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS llm_calls (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT NOT NULL,
+            agent TEXT NOT NULL,
+            category TEXT,
+            model TEXT NOT NULL,
+            language TEXT NOT NULL,
+            input_tokens INTEGER,
+            output_tokens INTEGER,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            success INTEGER NOT NULL DEFAULT 1,
+            error_type TEXT,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_llm_calls_run_id ON llm_calls(run_id)"
+    )
+
+    if row is not None and int(row["version"]) < SCHEMA_VERSION:
+        conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
+
 
 def init_db(db_path: Path | None = None) -> None:
     """Initialize SQLite schema and default settings."""
@@ -176,11 +243,12 @@ def update_history_settings(
 
 def _strip_fixed_code_from_result_dict(result_dict: dict[str, Any]) -> dict[str, Any]:
     cleaned = copy.deepcopy(result_dict)
-    findings = cleaned.get("findings")
-    if isinstance(findings, list):
-        for item in findings:
-            if isinstance(item, dict) and "fixed_code" in item:
-                item["fixed_code"] = None
+    for key in ("findings", "uncertain_findings"):
+        items = cleaned.get(key)
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict) and "fixed_code" in item:
+                    item["fixed_code"] = None
     return cleaned
 
 
@@ -221,7 +289,8 @@ def save_review(
         ]
 
     code_hash = hashlib.sha256(request.code.encode("utf-8")).hexdigest()
-    review_id = str(uuid.uuid4())
+    raw_run_id = result_dict.get("run_id")
+    review_id = str(raw_run_id).strip() if raw_run_id else str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
     filename = (request.filename or "snippet.py").strip() or "snippet.py"
     language = (request.language or "python").strip() or "python"
@@ -392,7 +461,7 @@ def get_review(
     db_path: Path | None = None,
 ) -> ReviewDetailRecord | None:
     """Return full saved review detail by UUID, or None if not found."""
-    valid_id = validate_review_id(review_id)
+    dashed_id, hex_id = _review_id_variants(review_id)
 
     with _DB_LOCK:
         with _connect(db_path) as conn:
@@ -404,9 +473,9 @@ def get_review(
                     code, stored_code, result_json, trace_json,
                     degraded, duration_ms, model, provider, finding_count
                 FROM reviews
-                WHERE id = ?
+                WHERE id IN (?, ?)
                 """,
-                (valid_id,),
+                (dashed_id, hex_id),
             ).fetchone()
 
     if row is None:
@@ -436,22 +505,284 @@ def get_review(
 
 
 def delete_review(review_id: str, db_path: Path | None = None) -> bool:
-    """Delete a single review by UUID. Returns True if a row was deleted."""
-    valid_id = validate_review_id(review_id)
+    """Delete a single review by UUID (and cascade-delete its metrics). Returns True if a row was deleted."""
+    dashed_id, hex_id = _review_id_variants(review_id)
     with _DB_LOCK:
         with _connect(db_path) as conn:
             _ensure_schema(conn)
             cursor = conn.execute(
-                "DELETE FROM reviews WHERE id = ?",
-                (valid_id,),
+                "DELETE FROM reviews WHERE id IN (?, ?)",
+                (dashed_id, hex_id),
+            )
+            conn.execute(
+                "DELETE FROM llm_calls WHERE run_id IN (?, ?)",
+                (dashed_id, hex_id),
+            )
+            conn.execute(
+                "DELETE FROM review_runs WHERE run_id IN (?, ?)",
+                (dashed_id, hex_id),
             )
             return cursor.rowcount > 0
 
 
 def delete_all_reviews(db_path: Path | None = None) -> DeleteReviewResponse:
-    """Delete all saved reviews and return deleted count."""
+    """Delete all saved reviews and cascade-delete all metrics."""
     with _DB_LOCK:
         with _connect(db_path) as conn:
             _ensure_schema(conn)
             cursor = conn.execute("DELETE FROM reviews")
+            conn.execute("DELETE FROM llm_calls")
+            conn.execute("DELETE FROM review_runs")
             return DeleteReviewResponse(deleted=max(0, int(cursor.rowcount)))
+
+
+def save_run_metrics(
+    *,
+    run_id: str,
+    started_at: str,
+    filename: str,
+    language: str,
+    mode: str,
+    model: str,
+    status: str,
+    degraded: bool,
+    duration_ms: int,
+    llm_calls: int,
+    chunks_total: int,
+    chunks_reviewed: int,
+    findings_candidates: int,
+    findings_retained: int,
+    findings_merged: int,
+    findings_rejected: int,
+    est_cost: float | None,
+    call_records: list[dict[str, Any]],
+    db_path: Path | None = None,
+) -> None:
+    """Persist review_runs summary row and llm_calls rows in a single transaction."""
+    with _DB_LOCK:
+        with _connect(db_path) as conn:
+            _ensure_schema(conn)
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO review_runs (
+                    run_id, started_at, filename, language, mode, model,
+                    status, degraded, duration_ms, llm_calls,
+                    chunks_total, chunks_reviewed,
+                    findings_candidates, findings_retained,
+                    findings_merged, findings_rejected, est_cost
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    started_at,
+                    filename,
+                    language,
+                    mode,
+                    model,
+                    status,
+                    1 if degraded else 0,
+                    int(duration_ms),
+                    int(llm_calls),
+                    int(chunks_total),
+                    int(chunks_reviewed),
+                    int(findings_candidates),
+                    int(findings_retained),
+                    int(findings_merged),
+                    int(findings_rejected),
+                    est_cost,
+                ),
+            )
+            if call_records:
+                conn.executemany(
+                    """
+                    INSERT INTO llm_calls (
+                        run_id, agent, category, model, language,
+                        input_tokens, output_tokens, latency_ms,
+                        success, error_type, retry_count, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            run_id,
+                            rec["agent"],
+                            rec.get("category"),
+                            rec["model"],
+                            rec["language"],
+                            rec.get("input_tokens"),
+                            rec.get("output_tokens"),
+                            int(rec.get("latency_ms", 0)),
+                            1 if rec.get("success", True) else 0,
+                            rec.get("error_type"),
+                            int(rec.get("retry_count", 0)),
+                            rec["created_at"],
+                        )
+                        for rec in call_records
+                    ],
+                )
+
+
+def _row_to_run_metric(row: Any) -> ReviewRunMetricRecord:
+    return ReviewRunMetricRecord(
+        run_id=row["run_id"],
+        started_at=row["started_at"],
+        filename=row["filename"],
+        language=row["language"],
+        mode=row["mode"],
+        model=row["model"],
+        status=row["status"],
+        degraded=bool(row["degraded"]),
+        duration_ms=int(row["duration_ms"]),
+        llm_calls=int(row["llm_calls"]),
+        chunks_total=int(row["chunks_total"]),
+        chunks_reviewed=int(row["chunks_reviewed"]),
+        findings_candidates=int(row["findings_candidates"]),
+        findings_retained=int(row["findings_retained"]),
+        findings_merged=int(row["findings_merged"]),
+        findings_rejected=int(row["findings_rejected"]),
+        est_cost=row["est_cost"],
+    )
+
+
+def list_metric_runs(
+    *,
+    limit: int = 20,
+    offset: int = 0,
+    db_path: Path | None = None,
+) -> MetricsRunListResponse:
+    """Return paginated review_runs metrics ordered newest first."""
+    clamped_limit = max(1, min(100, int(limit)))
+    safe_offset = max(0, int(offset))
+
+    with _DB_LOCK:
+        with _connect(db_path) as conn:
+            _ensure_schema(conn)
+            total_row = conn.execute("SELECT COUNT(*) AS cnt FROM review_runs").fetchone()
+            total = int(total_row["cnt"]) if total_row else 0
+            rows = conn.execute(
+                """
+                SELECT * FROM review_runs
+                ORDER BY started_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (clamped_limit, safe_offset),
+            ).fetchall()
+
+    return MetricsRunListResponse(
+        total=total,
+        limit=clamped_limit,
+        offset=safe_offset,
+        items=[_row_to_run_metric(r) for r in rows],
+    )
+
+
+def get_metric_run(
+    run_id: str,
+    db_path: Path | None = None,
+) -> MetricsRunDetailResponse | None:
+    """Return a single review_runs row and its llm_calls rows, or None if not found."""
+    dashed_id, hex_id = _review_id_variants(run_id)
+    with _DB_LOCK:
+        with _connect(db_path) as conn:
+            _ensure_schema(conn)
+            run_row = conn.execute(
+                "SELECT * FROM review_runs WHERE run_id IN (?, ?)",
+                (dashed_id, hex_id),
+            ).fetchone()
+            if run_row is None:
+                return None
+            call_rows = conn.execute(
+                """
+                SELECT * FROM llm_calls
+                WHERE run_id = ?
+                ORDER BY id ASC
+                """,
+                (run_row["run_id"],),
+            ).fetchall()
+
+    calls = [
+        LLMCallMetricRecord(
+            id=int(r["id"]),
+            run_id=r["run_id"],
+            agent=r["agent"],
+            category=r["category"],
+            model=r["model"],
+            language=r["language"],
+            input_tokens=r["input_tokens"],
+            output_tokens=r["output_tokens"],
+            latency_ms=int(r["latency_ms"]),
+            success=bool(r["success"]),
+            error_type=r["error_type"],
+            retry_count=int(r["retry_count"]),
+            created_at=r["created_at"],
+        )
+        for r in call_rows
+    ]
+    return MetricsRunDetailResponse(run=_row_to_run_metric(run_row), calls=calls)
+
+
+def get_stats_summary(db_path: Path | None = None) -> StatsSummaryResponse:
+    """Return aggregate review and LLM call telemetry across all stored runs."""
+    with _DB_LOCK:
+        with _connect(db_path) as conn:
+            _ensure_schema(conn)
+            run_agg = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_runs,
+                    COALESCE(AVG(duration_ms), 0.0) AS avg_duration_ms
+                FROM review_runs
+                """
+            ).fetchone()
+
+            call_agg = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_calls,
+                    COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS total_in,
+                    COALESCE(SUM(COALESCE(output_tokens, 0)), 0) AS total_out,
+                    COALESCE(SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END), 0) AS failed_calls,
+                    COALESCE(SUM(CASE WHEN retry_count > 0 THEN 1 ELSE 0 END), 0) AS retried_calls
+                FROM llm_calls
+                """
+            ).fetchone()
+
+            agent_rows = conn.execute(
+                """
+                SELECT agent, AVG(latency_ms) AS avg_lat
+                FROM llm_calls
+                GROUP BY agent
+                """
+            ).fetchall()
+
+            review_rows = conn.execute("SELECT result_json FROM reviews").fetchall()
+
+    findings_by_severity: dict[str, int] = {}
+    findings_by_category: dict[str, int] = {}
+    for row in review_rows:
+        try:
+            parsed = json.loads(row["result_json"])
+        except Exception:
+            continue
+        for sev, cnt in (parsed.get("counts_by_severity") or {}).items():
+            findings_by_severity[sev] = findings_by_severity.get(sev, 0) + int(cnt)
+        for cat, cnt in (parsed.get("counts_by_category") or {}).items():
+            findings_by_category[cat] = findings_by_category.get(cat, 0) + int(cnt)
+
+    total_calls = int(call_agg["total_calls"]) if call_agg else 0
+    failed_calls = int(call_agg["failed_calls"]) if call_agg else 0
+    retried_calls = int(call_agg["retried_calls"]) if call_agg else 0
+
+    return StatsSummaryResponse(
+        total_runs=int(run_agg["total_runs"]) if run_agg else 0,
+        findings_by_severity=findings_by_severity,
+        findings_by_category=findings_by_category,
+        avg_duration_ms=round(float(run_agg["avg_duration_ms"] or 0.0), 2),
+        total_input_tokens=int(call_agg["total_in"]) if call_agg else 0,
+        total_output_tokens=int(call_agg["total_out"]) if call_agg else 0,
+        failure_rate=round(failed_calls / total_calls, 4) if total_calls > 0 else 0.0,
+        retry_rate=round(retried_calls / total_calls, 4) if total_calls > 0 else 0.0,
+        avg_latency_ms_by_agent={
+            str(r["agent"]): round(float(r["avg_lat"] or 0.0), 2)
+            for r in agent_rows
+        },
+    )

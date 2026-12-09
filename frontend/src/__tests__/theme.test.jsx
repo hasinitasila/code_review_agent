@@ -113,9 +113,9 @@ describe('theme utilities and header toggle', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
 
-    // Help button in header toggles pipeline steps
-    const helpBtn = screen.getByRole('button', { name: 'Toggle pipeline help' })
-    fireEvent.click(helpBtn)
+    // Help link in sidebar navigates to pipeline steps
+    const helpLink = screen.getByRole('link', { name: 'Help' })
+    fireEvent.click(helpLink)
     expect(screen.getByText('1. Prepare')).toBeInTheDocument()
   })
 })

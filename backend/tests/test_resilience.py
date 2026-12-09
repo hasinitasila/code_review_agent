@@ -9,10 +9,11 @@ from google.genai import errors
 from pydantic import BaseModel
 import pytest
 
+from app.agent.dedup import merge_finding_sources
 from app.agent.events import truncate_thinking
 from app.agent.orchestrator import run_review_with_trace
 from app.agent.prompts import SpecialistTurn
-from app.agent.verifier import merge_duplicate_findings, merge_finding_sources
+from app.agent.verifier import merge_duplicate_findings
 from app.config import Settings
 from app.llm.base import LLMCancelledError, LLMClient, LLMConfigurationError, LLMError
 from app.llm.gemini_client import GeminiLLMClient
@@ -32,15 +33,15 @@ class _Flaky503LLM(LLMClient):
     def __init__(self, fail_times: int = 2) -> None:
         self._delegate = MockLLMClient(delay_seconds=0.0)
         self._fail_times = fail_times
-        self.planner_attempts = 0
+        self.bug_attempts = 0
 
     def generate_text(self, system: str, prompt: str) -> str:
         return self._delegate.generate_text(system, prompt)
 
     def generate_json(self, system: str, prompt: str, schema: type[T]) -> T:
-        if "Lead Orchestrator" in system:
-            self.planner_attempts += 1
-            if self.planner_attempts <= self._fail_times:
+        if "'bug' Specialist" in system:
+            self.bug_attempts += 1
+            if self.bug_attempts <= self._fail_times:
                 raise LLMError("Gemini is temporarily busy (503)", status_code=503)
         return self._delegate.generate_json(system, prompt, schema)
 
@@ -54,6 +55,7 @@ def test_503_retries_twice_then_succeeds_without_sleeping() -> None:
         llm_max_retries=2,
         llm_retry_base_seconds=2.0,
         max_llm_calls_per_review=6,
+        specialist_concurrency=1,
     )
     buggy_code = (SAMPLES_DIR / "buggy_app.py").read_text(encoding="utf-8")
 
@@ -64,14 +66,14 @@ def test_503_retries_twice_then_succeeds_without_sleeping() -> None:
             settings=cfg,
         )
 
-    assert flaky.planner_attempts == 3
+    assert flaky.bug_attempts == 3
     assert len(recorded_sleeps) == 2
     assert 2.0 <= recorded_sleeps[0] < 2.5
     assert 4.0 <= recorded_sleeps[1] < 4.5
     assert result.degraded is False
     assert result.failed_agents == []
     # Retries must not count against MAX_LLM_CALLS_PER_REVIEW
-    assert result.llm_calls_used == 6
+    assert result.llm_calls_used == 5
     retry_warnings = [
         e for e in trace if e.type == "warning" and "retrying in" in e.message.lower()
     ]
@@ -95,7 +97,12 @@ def test_always_failing_client_marks_degraded_and_returns_static_findings(
     sleeps: list[float] = []
     monkeypatch.setattr("app.llm.retry.time.sleep", sleeps.append)
 
-    cfg = Settings(llm_provider="mock", llm_max_retries=2, llm_retry_base_seconds=2.0)
+    cfg = Settings(
+        llm_provider="mock",
+        llm_max_retries=2,
+        llm_retry_base_seconds=2.0,
+        specialist_concurrency=1,
+    )
     buggy_code = (SAMPLES_DIR / "buggy_app.py").read_text(encoding="utf-8")
 
     result, _ = run_review_with_trace(
@@ -106,7 +113,6 @@ def test_always_failing_client_marks_degraded_and_returns_static_findings(
 
     assert result.degraded is True
     assert result.failed_agents == [
-        "planner",
         "bug",
         "security",
         "performance",
@@ -145,7 +151,12 @@ def test_partial_specialist_failure_lists_failed_agents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("app.llm.retry.time.sleep", lambda _s: None)
-    cfg = Settings(llm_provider="mock", llm_max_retries=1, llm_retry_base_seconds=1.0)
+    cfg = Settings(
+        llm_provider="mock",
+        llm_max_retries=1,
+        llm_retry_base_seconds=1.0,
+        specialist_concurrency=1,
+    )
     buggy_code = (SAMPLES_DIR / "buggy_app.py").read_text(encoding="utf-8")
 
     result, _ = run_review_with_trace(
@@ -430,3 +441,45 @@ def test_prompt_injection_comment_still_flagged_in_mock_mode() -> None:
     assert len(result.findings) >= 2
     assert any(f.category == "security" and f.line_start == 2 for f in result.findings)
     assert any(f.category == "security" and f.line_start == 4 for f in result.findings)
+
+
+def test_verifier_failure_degrades_gracefully_with_deterministic_dedup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.llm.retry.time.sleep", lambda _s: None)
+
+    class _VerifierFailingLLM(LLMClient):
+        provider_name = "gemini"
+        model_name = "verifier-down-stub"
+
+        def __init__(self) -> None:
+            self._delegate = MockLLMClient(delay_seconds=0.0)
+
+        def generate_text(self, system: str, prompt: str) -> str:
+            return self._delegate.generate_text(system, prompt)
+
+        def generate_json(self, system: str, prompt: str, schema: type[T]) -> T:
+            if "Review Verifier agent" in system:
+                raise LLMError("Gemini is temporarily busy (503)", status_code=503)
+            return self._delegate.generate_json(system, prompt, schema)
+
+    cfg = Settings(
+        llm_provider="mock",
+        llm_max_retries=0,
+        specialist_concurrency=1,
+    )
+    buggy_code = (SAMPLES_DIR / "buggy_app.py").read_text(encoding="utf-8")
+
+    result, _ = run_review_with_trace(
+        ReviewRequest(code=buggy_code, filename="buggy_app.py", language="python"),
+        llm_client=_VerifierFailingLLM(),
+        settings=cfg,
+    )
+
+    assert result.degraded is True
+    assert result.failed_agents == ["verifier"]
+    assert "verifier did not complete" in result.summary
+    assert any("llm" in f.source for f in result.findings)
+    assert any(
+        "ruff" in f.source or "bandit" in f.source for f in result.findings
+    )

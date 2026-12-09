@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BatchSourcePanel } from './BatchSourcePanel'
 import { CodeEditor } from './CodeEditor'
 import './CodeInputPanel.css'
@@ -12,6 +12,7 @@ export function CodeInputPanel({
   onStopBatch,
   onClearBatch,
   onRetryBatch,
+  onEstimateChange,
   batchRunning = false,
   batchReadOnly = false,
   batchCooldownSeconds = 0,
@@ -38,6 +39,7 @@ export function CodeInputPanel({
   theme,
   onSelectFinding,
   isRunning,
+  readOnly = false,
   cooldownSeconds,
   runError,
   canRetry,
@@ -46,10 +48,26 @@ export function CodeInputPanel({
   onStopClick,
   onRetryClick,
 }) {
+  const [dropActive, setDropActive] = useState(false)
+  const [wrapLines, setWrapLines] = useState(false)
+  const [showWhitespace, setShowWhitespace] = useState(false)
+  const [fontSize, setFontSize] = useState(13)
+  const fileInputRef = useRef(null)
   const charCount = code.length
   const isEmpty = !code.trim()
   const isOverLimit = charCount > maxCodeChars
   const isReviewDisabled = isEmpty || isOverLimit || cooldownSeconds > 0
+
+  useEffect(() => {
+    function onShortcut(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !isReviewDisabled && !isRunning && sourceMode === 'single') {
+        event.preventDefault()
+        onRunReviewClick?.()
+      }
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [isReviewDisabled, isRunning, sourceMode, onRunReviewClick])
 
   const selectedSample = useMemo(
     () => samples.find((s) => s.id === selectedSampleId) || null,
@@ -62,8 +80,19 @@ export function CodeInputPanel({
       ? 'Paste a unified git diff here or choose a sample above...'
       : 'Paste code here or choose a demo sample above...'
 
+  async function loadFile(file) {
+    if (!file || typeof onCodeChange !== 'function') return
+    const text = await file.text()
+    onCodeChange(text)
+    onFilenameChange?.(file.name)
+    const extension = file.name.split('.').pop()?.toLowerCase()
+    const detected = ({ py: 'python', js: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript' })[extension]
+    if (detected) onLanguageChange?.(detected)
+  }
+
   return (
-    <section className="panel input-panel" aria-label="Code input">
+    <section className={`panel input-panel ${dropActive ? 'file-drop-active' : ''}`} aria-label="Code input" onDragOver={(event) => { if (sourceMode === 'single' && !isRunning) { event.preventDefault(); setDropActive(true) } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropActive(false) }} onDrop={(event) => { event.preventDefault(); setDropActive(false); if (sourceMode === 'single' && !isRunning) void loadFile(event.dataTransfer.files?.[0]) }}>
+      {dropActive && <div className="file-drop-overlay" aria-live="polite">Drop a source file to load it</div>}
       <div className="panel-header">
         <h2 className="panel-title">Input</h2>
         {onSourceModeChange && (
@@ -119,6 +148,7 @@ export function CodeInputPanel({
             </button>
           </div>
         )}
+        {sourceMode === 'single' && <><input ref={fileInputRef} type="file" hidden accept=".py,.js,.jsx,.ts,.tsx,.txt,.java,.go,.rs,.cpp,.c,.h,.cs,.rb,.php,.swift,.kt" aria-label="Choose a code file" onChange={(event) => { void loadFile(event.target.files?.[0]); event.target.value = '' }} /><button type="button" className="btn-secondary btn-compact" disabled={isRunning} onClick={() => fileInputRef.current?.click()}>Upload file</button></>}
       </div>
 
       {sourceMode !== 'single' ? (
@@ -135,6 +165,7 @@ export function CodeInputPanel({
             onStopBatch={onStopBatch}
             onClearBatch={onClearBatch}
             onRetryBatch={onRetryBatch}
+            onEstimateChange={onEstimateChange}
           />
           {batchReadOnly && (
             <div className="editor-section batch-readonly-preview">
@@ -235,12 +266,17 @@ export function CodeInputPanel({
           <label id="code-editor-label" className="field-label">
             {editorLabel}
           </label>
-          <span
-            className={`char-counter ${isOverLimit ? 'char-counter-over' : ''}`}
-            aria-live="polite"
-          >
-            {charCount.toLocaleString()} / {maxCodeChars.toLocaleString()} chars
-          </span>
+          <div className="char-meter">
+            <span className={`char-counter ${isOverLimit ? 'char-counter-over' : ''}`} aria-live="polite">
+              {charCount.toLocaleString()} / {maxCodeChars.toLocaleString()} chars
+            </span>
+            <progress className={`char-progress ${isOverLimit ? 'char-progress-over' : ''}`} value={Math.min(charCount, maxCodeChars)} max={Math.max(1, maxCodeChars)} aria-label="Code character limit" />
+          </div>
+          <div className="editor-view-controls" role="group" aria-label="Editor display options">
+            <label><input type="checkbox" aria-label="Wrap lines" checked={wrapLines} onChange={(event) => setWrapLines(event.target.checked)} />Wrap</label>
+            <label><input type="checkbox" aria-label="Show whitespace" checked={showWhitespace} onChange={(event) => setShowWhitespace(event.target.checked)} />Whitespace</label>
+            <div className="font-size-stepper" role="group" aria-label="Editor font size"><button type="button" aria-label="Decrease editor font size" disabled={fontSize <= 11} onClick={() => setFontSize((size) => Math.max(11, size - 1))}>−</button><span>{fontSize}px</span><button type="button" aria-label="Increase editor font size" disabled={fontSize >= 18} onClick={() => setFontSize((size) => Math.min(18, size + 1))}>+</button></div>
+          </div>
         </div>
 
         <CodeEditor
@@ -251,12 +287,15 @@ export function CodeInputPanel({
           filename={filename}
           mode={mode}
           theme={theme}
-          disabled={isRunning}
+          disabled={isRunning || readOnly}
           placeholder={editorPlaceholder}
           ariaLabel={editorLabel}
           findings={findings}
           highlightedRange={highlightedRange}
           onSelectFinding={onSelectFinding}
+          wrapLines={wrapLines}
+          showWhitespace={showWhitespace}
+          fontSize={fontSize}
         />
 
         {isEmpty && (
@@ -272,46 +311,16 @@ export function CodeInputPanel({
         )}
       </div>
 
-      <div className="panel-actions">
+      <div className="panel-actions compose-actions">
         {isRunning ? (
-          <button
-            type="button"
-            className="btn-danger"
-            onClick={onStopClick}
-          >
-            Stop
-          </button>
+          <button type="button" className="btn-danger" onClick={onStopClick}>Stop</button>
         ) : (
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={isReviewDisabled}
-            onClick={onRunReviewClick}
-          >
-            {cooldownSeconds > 0
-              ? `Wait (${cooldownSeconds}s)`
-              : 'Run review'}
+          <button type="button" className="btn-primary" disabled={isReviewDisabled} title={isReviewDisabled ? isOverLimit ? `Code exceeds ${maxCodeChars.toLocaleString()} characters` : cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s before running another review` : 'Enter code or pick a sample' : 'Run review (⌘/Ctrl+Enter)'} onClick={onRunReviewClick}>
+            {cooldownSeconds > 0 ? `Wait (${cooldownSeconds}s)` : 'Run review'}
           </button>
         )}
-
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={isRunning}
-          onClick={onClear}
-        >
-          Clear
-        </button>
-
-        {canRetry && !isRunning && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={onRetryClick}
-          >
-            Retry
-          </button>
-        )}
+        <button type="button" className="btn-secondary" disabled={isRunning} onClick={onClear}>Clear</button>
+        {canRetry && !isRunning && <button type="button" className="btn-secondary" onClick={onRetryClick}>Retry</button>}
       </div>
 
       {runError && (

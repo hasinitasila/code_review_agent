@@ -2,7 +2,7 @@ import json
 import re
 from typing import Callable, Optional, TypeVar
 
-import httpx2
+import httpx
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel, ValidationError
@@ -119,13 +119,13 @@ class GeminiLLMClient(LLMClient):
                 contents=contents,
                 config=config,
             )
-        except (httpx2.TimeoutException, TimeoutError) as exc:
+        except (httpx.TimeoutException, TimeoutError) as exc:
             raise LLMTimeoutError(
                 f"Gemini request timed out after {self._timeout_seconds}s. Please try again."
             ) from exc
         except errors.APIError as exc:
             raise self._map_api_error(exc) from exc
-        except httpx2.HTTPError as exc:
+        except httpx.HTTPError as exc:
             raise LLMError(
                 f"Network error while contacting Gemini: {self._sanitize(str(exc))}",
                 status_code=503,
@@ -134,6 +134,15 @@ class GeminiLLMClient(LLMClient):
             raise LLMError(
                 f"Unexpected Gemini client failure: {self._sanitize(str(exc))}"
             ) from exc
+
+        usage = getattr(response, "usage_metadata", None)
+        if usage is not None:
+            ctx = get_retry_context()
+            if ctx.on_usage is not None:
+                ctx.on_usage(
+                    getattr(usage, "prompt_token_count", None),
+                    getattr(usage, "candidates_token_count", None),
+                )
 
         text = (response.text or "").strip()
         if not text:

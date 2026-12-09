@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentTraceTab } from '../components/AgentTraceTab'
 import { FindingsTab } from '../components/FindingsTab'
@@ -132,6 +132,7 @@ describe('reviewReducer and UI rendering', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(/Partial review/i)
     expect(screen.getByRole('alert')).toHaveTextContent(/security, style/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Export ▾' }))
     expect(
       screen.getByRole('button', { name: 'Copy report as Markdown' }),
     ).toBeEnabled()
@@ -173,6 +174,7 @@ describe('reviewReducer and UI rendering', () => {
       />,
     )
 
+    fireEvent.click(screen.getByRole('button', { name: 'Export ▾' }))
     expect(
       screen.getByRole('button', { name: 'Copy report as Markdown' }),
     ).toBeDisabled()
