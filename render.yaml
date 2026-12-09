@@ -16,7 +16,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: FRONTEND_ORIGIN
-        sync: false
+        value: https://code-review-agent-ui-dcbj.onrender.com
       - key: REVIEW_DB_PATH
         value: /tmp/code-review-agent/reviews.db
 
@@ -32,4 +32,4 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        sync: false
+        value: https://code-review-agent-api-bokq.onrender.com
