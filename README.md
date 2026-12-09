@@ -148,7 +148,7 @@ Create the Blueprint from the Render dashboard and provide `GEMINI_API_KEY` only
 
 **Free-tier history limitation:** Render Free web services use an ephemeral filesystem and cannot attach persistent disks. This app's SQLite review history is therefore temporary on that plan and may be lost when the service restarts, spins down, or redeploys. Use persistent storage or migrate history to a supported managed database if reviews must survive those events. Free web services also spin down after inactivity and may take about a minute to wake. See [Render's free instance limits](https://render.com/docs/free).
 
-The deployment has not completed yet, so no live service URLs are listed here.
+**Live preview:** [CodeReview Agent](https://code-review-agent-ui-qikz.onrender.com).
 
 ---
 
